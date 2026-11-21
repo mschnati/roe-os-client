@@ -123,6 +123,7 @@ VARIANTS = {
     '5-minimal.cmd': '2 and 3 together: no game file check, the old launch (4, no P/Invoke, is already true for all).',
     '6-console-only.cmd': 'only the console: no window code (no WPF, no runspaces); a double-click opens the console.',
     '6-window-only.cmd': 'only the window: it loads the functions of 6-console-only.cmd next to it (as join-gui.cmd loaded join.cmd).',
+    '7-no-console-window.cmd': 'as 1, but the window\'s PowerShell starts with -WindowStyle Hidden: no minimized console in the taskbar next to the window (the old join-gui.cmd did the same).',
 }
 
 
@@ -188,6 +189,11 @@ def window_only(text):
     return WINDOW_BATCH + header + window + WINDOW_MAIN
 
 
+def hidden_console(text):
+    return replace(text, 'start "" /min powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "!ROE_JOIN_PS1!"',
+                   'start "" /min powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -WindowStyle Hidden -File "!ROE_JOIN_PS1!"')
+
+
 def label(name, text):
     """The variant's comment line right after the batch part (no details: they would add words to scan)."""
     note = f'# av-variants/{name}: made from join-roe-os.cmd by tools/make_av_variants.py (av-variants/README.md says how it differs).\n'
@@ -205,6 +211,7 @@ def build(source):
         '5-minimal.cmd': old_launch(no_filecheck(text)),
         '6-console-only.cmd': console_only(text),
         '6-window-only.cmd': window_only(text),
+        '7-no-console-window.cmd': hidden_console(text),
     }
     files = {name: content if name == '1-no-steam.cmd' else label(name, content) for name, content in made.items()}
     return {name: content.replace('\n', '\r\n').encode('ascii') for name, content in files.items()}

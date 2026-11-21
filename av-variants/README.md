@@ -18,6 +18,7 @@ part. Made by `python3 tools/make_av_variants.py` from join-roe-os.cmd (never ed
 | 5-minimal.cmd | 2 and 3 together |
 | 6-console-only.cmd | only the console (like the old join.cmd): no window code (no WPF, no runspaces, no `AddScript`); a double-click opens the console |
 | 6-window-only.cmd | only the window (like the old join-gui.cmd): needs 6-console-only.cmd next to it and loads its functions (one `ScriptBlock::Create` of that file's functions, and a runspace with both files' code); always the window |
+| 7-no-console-window.cmd | as 1, but the window's PowerShell starts with `-WindowStyle Hidden` (as the old join-gui.cmd): no minimized PowerShell console in the taskbar next to the window. The console form (arguments, a prompt) is unchanged |
 
 There is no `4-no-steam-no-pinvoke.cmd`: without the Steam start, join-roe-os.cmd has no Add-Type
 with DllImport or any other P/Invoke left (its only Add-Type loads the WPF assemblies), so every
