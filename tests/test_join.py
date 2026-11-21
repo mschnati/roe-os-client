@@ -1189,6 +1189,74 @@ class JoinCmdStart(unittest.TestCase):
             self.assertEqual(copies[0].read_bytes(), (base / 'join-roe-os.cmd').read_bytes())
 
 
+AV = JOIN.parent / 'av-variants'
+AV_CONSOLE = ('1-no-steam.cmd', '2-no-steam-no-filecheck.cmd', '3-no-steam-old-launch.cmd', '5-minimal.cmd', '6-console-only.cmd')
+
+
+def functions(text):
+    return set(re.findall(r'^function ([A-Za-z0-9-]+)', text, re.M))
+
+
+class AvVariants(unittest.TestCase):
+    """av-variants/ (test branch only) is what tools/make_av_variants.py makes of join-roe-os.cmd, and
+    every variant still has the functions it calls and runs."""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('make_av_variants', JOIN.parent / 'tools/make_av_variants.py')
+        self.tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.tool)
+
+    def test_in_sync(self):
+        wanted = self.tool.build((JOIN.parent / 'join-roe-os.cmd').read_bytes().decode('ascii'))
+        self.assertEqual(sorted(p.name for p in AV.iterdir()), sorted(list(wanted) + ['README.md']))
+        for name, data in wanted.items():
+            self.assertEqual((AV / name).read_bytes(), data, f'av-variants/{name} is stale: run tools/make_av_variants.py')
+            self.assertIn(name, (AV / 'README.md').read_text())
+        self.assertEqual(self.tool.main(['--check']), 0)
+        self.assertEqual(wanted['1-no-steam.cmd'], (JOIN.parent / 'join-roe-os.cmd').read_bytes())
+
+    def test_differences(self):
+        text = {p.name: p.read_text() for p in AV.glob('*.cmd')}
+        known = functions((JOIN.parent / 'join-roe-os.cmd').read_text())
+        for name, body in text.items():
+            have = functions(body) | (functions(text['6-console-only.cmd']) if name == '6-window-only.cmd' else set())
+            called = {f for f in known if re.search(r'(?<![\w-])' + re.escape(f) + r'(?![\w-])', body)}
+            self.assertEqual(called - have, set(), name)
+            self.assertNotIn('DllImport', body)
+        for name in ('2-no-steam-no-filecheck.cmd', '5-minimal.cmd'):
+            self.assertNotIn('Confirm-GameFiles', text[name])
+            self.assertNotIn('dinput8.dll', text[name])
+        for name in ('3-no-steam-old-launch.cmd', '5-minimal.cmd'):
+            self.assertIn(self.tool.OLD_START, text[name].split('#>')[0])
+            self.assertNotIn('type "%~f0"', text[name])
+            self.assertNotIn('-File', text[name].split('#>')[0])
+        self.assertNotIn('Start-Gui', text['6-console-only.cmd'])
+        self.assertNotIn('runspacefactory', text['6-console-only.cmd'])
+        self.assertNotIn('Invoke-FirewallStep', text['6-window-only.cmd'])
+
+    @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')
+    def test_run(self):
+        """Each console variant really runs: voice prints the voice DLL next to it; the old launch keeps
+        the window or console choice."""
+        start = JoinCmdStart('test_window_or_console')
+        temp = start.windows_temp()
+        with tempfile.TemporaryDirectory(dir=temp) as tmp:
+            base = Path(tmp) / 'a b!c'
+            base.mkdir()
+            start.check_modes((AV / '3-no-steam-old-launch.cmd').read_text().split('#>')[0], base, 'modes.cmd')
+            folder = subprocess.run(['wslpath', '-w', str(base)], capture_output=True, text=True, check=True).stdout.strip()
+            for name in AV_CONSOLE:
+                (base / name).write_bytes((AV / name).read_bytes())
+                result = subprocess.run(['cmd.exe'], cwd=str(base), input=f'set "APPDATA={folder}"\r\n"{folder}\\{name}" voice\r\nexit\r\n',
+                                        capture_output=True, text=True, timeout=60)
+                self.assertIn(f'Voice chat: not asked yet. Our GCloudVoice.dll: {folder}\\GCloudVoice.dll (missing', result.stdout, name + result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
+    def test_window_only(self):
+        def prepare(base):
+            (base / '6-console-only.cmd').write_bytes((AV / '6-console-only.cmd').read_bytes())
+        run_powershell(self, 'av_window_only.ps1', prepare, 8, AV / '6-window-only.cmd')
+
+
 # A localconfig.vdf as Steam writes it (tabs, LF), cut down: the game's block without launch
 # options, another game's with some, and a "755790" elsewhere that must stay.
 SAMPLE_VDF = '''"UserLocalConfigStore"
