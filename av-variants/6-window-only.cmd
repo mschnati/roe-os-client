@@ -536,6 +536,10 @@ function Receive-GuiEvents {
             switch ($item.Kind) {
                 'line' { Add-Line $item.Data.Text $item.Data.Level }
                 'ask' { Show-Question $item.Data }
+                'front' {
+                    if ($gui.Window.WindowState -eq 'Minimized') { $gui.Window.WindowState = 'Normal' }
+                    [void]$gui.Window.Activate()
+                }
                 'stats' { Set-StatsText $gui.C.ServerStats $item.Data }
                 'game' {
                     $gui.GameRunning = $true
@@ -924,6 +928,8 @@ function Start-Gui([string]$Code) {
     Write-GuiLog "join-roe-os.cmd $joinVersion opens its window ($env:ROE_JOIN_SELF)."
     $window = [Windows.Markup.XamlReader]::Parse((Get-GuiXaml))
     $gui.Window = $window
+    # The administrator prompt belongs to this window (Get-PromptOwner).
+    $window.Add_SourceInitialized({ $sync.Owner = (New-Object Windows.Interop.WindowInteropHelper $this).Handle })
     $gui.C = @{}
     foreach ($name in (Get-GuiControlNames)) { $gui.C[$name] = $window.FindName($name) }
     $gui.Recent = New-Object Collections.ArrayList
