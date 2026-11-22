@@ -12,6 +12,8 @@ if not defined ROE_JOIN_ARGS (
   if /i not "!ROE_JOIN_LINE: /c=!"=="!ROE_JOIN_LINE!" set "ROE_JOIN_WINDOW=1"
 ) else if /i "!ROE_JOIN_ARGS!"=="--window" (
   set "ROE_JOIN_WINDOW=1"
+) else if /i "!ROE_JOIN_ARGS:~0,9!"=="--window " (
+  set "ROE_JOIN_WINDOW=1"
 )
 if defined ROE_JOIN_WINDOW (
   start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& ([ScriptBlock]::Create((Get-Content -LiteralPath $env:ROE_JOIN_SELF -Raw)))"

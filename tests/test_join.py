@@ -1190,7 +1190,7 @@ class JoinCmdStart(unittest.TestCase):
 
 
 AV = JOIN.parent / 'av-variants'
-AV_CONSOLE = ('1-no-steam.cmd', '7-no-console-window.cmd', '2-no-steam-no-filecheck.cmd', '3-no-steam-old-launch.cmd', '5-minimal.cmd', '6-console-only.cmd')
+AV_CONSOLE = ('1-no-steam.cmd', '7-console-window.cmd', '2-no-steam-no-filecheck.cmd', '3-no-steam-old-launch.cmd', '5-minimal.cmd', '6-console-only.cmd')
 
 
 def functions(text):
