@@ -1061,9 +1061,25 @@ function Get-ServerStats([string]$Ip, [string]$Folder) {
     $script:statsCache[$Ip] = @{ At = $now; Reply = $reply }
     return $reply
 }
-# The answer to STATS as one line, a part per region: "EU (normal): 12 online, 3 searching,
-# 2 matches | NA (normal): offline". A region whose state (the field after the name) is down takes
-# no new match (the game greys it out). Empty from an older server.
+# The searching players per mode of a STATS region (its field after the state: "solo-tpp:2;squad-fpp:1",
+# "-" for none): "solo 2, squad FPP 1", in the game's order; unknown modes left out.
+function Format-QueueCounts([string]$Field) {
+    $counts = @{}
+    foreach ($part in $Field.Split(';')) {
+        if ($part -cmatch '^(solo|duo|squad|training)-(tpp|fpp):(\d{1,9})$' -and [int]$Matches[3]) { $counts["$($Matches[1])-$($Matches[2])"] = [int]$Matches[3] }
+    }
+    $shown = @()
+    foreach ($mode in @('solo', 'duo', 'squad', 'training')) {
+        foreach ($view in @('tpp', 'fpp')) {
+            if ($counts["$mode-$view"]) { $shown += "$mode$(if ($view -eq 'fpp') { ' FPP' }) $($counts["$mode-$view"])" }
+        }
+    }
+    return $shown -join ', '
+}
+# The answer to STATS as one line, a part per region: "EU (normal): 12 online, 3 searching (solo 2,
+# squad FPP 1), 2 matches | NA (normal): offline". A region whose state (the field after the name) is
+# down takes no new match (the game greys it out). Empty from an older server, the modes only from
+# a server that counts them.
 function Format-Stats([string]$Reply) {
     if ($Reply -cne 'OK' -and $Reply -cnotmatch '^OK ') { return '' }
     $parts = @()
@@ -1078,7 +1094,9 @@ function Format-Stats([string]$Reply) {
         if (-not $name) { $name = "zone $($fields[0])" }
         if ($fields.Count -gt 6 -and $fields[6] -ceq 'down') { $parts += "$name ($($fields[1])): offline"; continue }
         $matchWord = if ([int]$fields[4] -eq 1) { 'match' } else { 'matches' }
-        $parts += "$name ($($fields[1])): $([int]$fields[2]) online, $([int]$fields[3]) searching, $([int]$fields[4]) $matchWord"
+        $modes = if ($fields.Count -gt 7) { Format-QueueCounts $fields[7] } else { '' }
+        $searching = "$([int]$fields[3]) searching$(if ($modes) { " ($modes)" })"
+        $parts += "$name ($($fields[1])): $([int]$fields[2]) online, $searching, $([int]$fields[4]) $matchWord"
     }
     return $parts -join ' | '
 }

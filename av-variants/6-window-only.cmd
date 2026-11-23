@@ -361,6 +361,7 @@ function Get-GuiLanguages {
   "Region": "Region",
   "Online": "Online",
   "Queued": "In queue",
+  "Modes": "Queue by mode",
   "Games": "Matches",
   "Offline": "Offline",
   "ServerStatus": "Server status",
@@ -436,6 +437,7 @@ function Get-GuiLanguages {
   "Region": "Region",
   "Online": "Online",
   "Queued": "I k\u00f8",
+  "Modes": "K\u00f8 pr. tilstand",
   "Games": "Kampe",
   "Offline": "Offline",
   "ServerStatus": "Serverstatus",
@@ -511,6 +513,7 @@ function Get-GuiLanguages {
   "Region": "Region",
   "Online": "Online",
   "Queued": "In Warteschlange",
+  "Modes": "Warteschlange je Modus",
   "Games": "Matches",
   "Offline": "Offline",
   "ServerStatus": "Serverstatus",
@@ -586,6 +589,7 @@ function Get-GuiLanguages {
   "Region": "R\u00e9gion",
   "Online": "En ligne",
   "Queued": "En attente",
+  "Modes": "Attente par mode",
   "Games": "Parties",
   "Offline": "Hors ligne",
   "ServerStatus": "\u00c9tat du serveur",
@@ -661,6 +665,7 @@ function Get-GuiLanguages {
   "Region": "Regi\u00f3n",
   "Online": "En l\u00ednea",
   "Queued": "En cola",
+  "Modes": "Cola por modo",
   "Games": "Partidas",
   "Offline": "Sin conexi\u00f3n",
   "ServerStatus": "Estado del servidor",
@@ -1103,12 +1108,13 @@ $(Get-GuiTheme $HighContrast)
                           TextElement.FontWeight="SemiBold">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
                       <TextBlock Grid.Column="0" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Region}"/>
                       <TextBlock Grid.Column="1" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Online}"/>
                       <TextBlock Grid.Column="2" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Queued}"/>
-                      <TextBlock Grid.Column="3" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Games}"/>
+                      <TextBlock Grid.Column="3" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Modes}"/>
+                      <TextBlock Grid.Column="4" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Games}"/>
                     </Grid>
                     <ItemsPresenter/>
                   </StackPanel>
@@ -1120,7 +1126,7 @@ $(Get-GuiTheme $HighContrast)
                     <Grid x:Name="Row">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
                       <DockPanel>
                         <Ellipse x:Name="Availability" Width="7" Height="7" Margin="9,0,0,0" VerticalAlignment="Center" Fill="{StaticResource Available}" IsHitTestVisible="False"/>
@@ -1128,7 +1134,8 @@ $(Get-GuiTheme $HighContrast)
                       </DockPanel>
                       <TextBlock Grid.Column="1" Style="{StaticResource StatCell}" Text="{Binding Online}"/>
                       <TextBlock Grid.Column="2" Style="{StaticResource StatCell}" Text="{Binding Queued}"/>
-                      <TextBlock Grid.Column="3" Style="{StaticResource StatCell}" Text="{Binding Games}"/>
+                      <TextBlock Grid.Column="3" Style="{StaticResource StatCell}" Text="{Binding Modes}"/>
+                      <TextBlock Grid.Column="4" Style="{StaticResource StatCell}" Text="{Binding Games}"/>
                     </Grid>
                   </Border>
                   <DataTemplate.Triggers>
@@ -1309,7 +1316,7 @@ function Set-GuiServerStatus([string]$Text, [string]$Level = 'info') {
     elseif ($Text -eq 'Add the server the host gave you: Add server... (its IP address or domain).') { $Text = $gui.Strings.AddFirst }
     elseif ($Text -eq 'No answer from the account service: the server may be down, or it has no accounts (then it takes a plain name).') { $Text = $gui.Strings.NoServerInfo }
     $notes = New-Object 'System.Collections.Generic.List[string]'
-    $regionPattern = '^(?<region>.+ \([a-z]{1,12}\)): (?:offline|(?<online>\d+) online, (?<queued>\d+) searching, (?<games>\d+) match(?:es)?)(?:\.(?: (?<notice>.*))?)?$'
+    $regionPattern = '^(?<region>.+ \([a-z]{1,12}\)): (?:offline|(?<online>\d+) online, (?<queued>\d+) searching(?: \((?<modes>[^)]*)\))?, (?<games>\d+) match(?:es)?)(?:\.(?: (?<notice>.*))?)?$'
     $rows = @(foreach ($line in ($Text -split "\r?\n")) {
         # Periodic game updates prefix the first region with a timestamp and "On the server now:".
         $prefix = [regex]::Match($line, '^(?:\[(?<time>\d{2}:\d{2})\] )?On the server now: ')
@@ -1325,6 +1332,7 @@ function Set-GuiServerStatus([string]$Text, [string]$Level = 'info') {
             Region  = $region.Groups['region'].Value
             Online  = if ($offline) { $gui.Strings.Offline } else { $region.Groups['online'].Value }
             Queued  = if ($offline) { '-' } else { $region.Groups['queued'].Value }
+            Modes   = if ($offline) { '-' } else { $region.Groups['modes'].Value }
             Games   = if ($offline) { '-' } else { $region.Groups['games'].Value }
             Offline = $offline
         }
