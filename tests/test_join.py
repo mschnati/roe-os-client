@@ -1206,7 +1206,7 @@ class JoinGui(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui.ps1', prepare, 61)
+        run_powershell(self, 'join_gui.ps1', prepare, 62)
 
 
 @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')
@@ -1535,7 +1535,7 @@ class WithSteam(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui_steam.ps1', prepare, 74, WITH_STEAM)
+        run_powershell(self, 'join_gui_steam.ps1', prepare, 75, WITH_STEAM)
 
     def test_same_server_part(self):
         """The Steam copy is the main script plus the Steam start: the same version line."""
@@ -1578,6 +1578,14 @@ class WithSteamShared(unittest.TestCase):
                 self.assertEqual({k: v for k, v in steam[code].items() if k not in own}, main[code])
                 self.assertEqual(set(steam[code]) - set(main[code]), own)
                 self.assertTrue(all(steam[code][k].strip() for k in own))
+        self.assertEqual(list(main), ['en', 'da', 'de', 'fr', 'es', 'ru', 'pt'])
+        for code in steam:
+            with self.subTest(language=code):
+                self.assertEqual(list(steam[code]), list(steam['en']))
+                for key, value in steam[code].items():
+                    self.assertTrue(value.strip(), key)
+                    self.assertEqual(sorted(re.findall(r'\{\d\}', value)), sorted(re.findall(r'\{\d\}', steam['en'][key])), key)
+                    self.assertNotIn('\u2014', value, key)
         xaml = WITH_STEAM.read_text()
         self.assertEqual(set(re.findall(r'Ui\.(Steam\w+)', xaml)), own)
         self.assertTrue(all(ord(c) < 128 for c in xaml))

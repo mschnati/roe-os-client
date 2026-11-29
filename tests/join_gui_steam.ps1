@@ -85,6 +85,12 @@ Check 'server table: read-only region counts and offline state' ($table.Items.Co
 Set-GuiLanguage 'fr'
 Check 'language switch refreshes the current status' ($table.Items[1].Online -ceq 'Hors ligne' -and $gui.C.VoiceLabel.Text -ceq 'Chat vocal')
 Set-GuiLanguage 'en'
+Set-GuiLanguage 'ru'
+$ru = $table.Items[1].Online -ceq [regex]::Unescape('\u041e\u0444\u043b\u0430\u0439\u043d') -and $gui.C.VoiceLabel.Text -ceq [regex]::Unescape('\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0439 \u0447\u0430\u0442')
+Set-GuiLanguage 'pt'
+Check 'language: Russian and Portuguese' ($ru -and $table.Items[1].Online -ceq 'Offline' -and $gui.C.VoiceLabel.Text -ceq 'Chat de voz' -and
+    $gui.Languages.ru.Native -ceq [regex]::Unescape('\u0420\u0443\u0441\u0441\u043a\u0438\u0439') -and $gui.Languages.pt.Native -ceq "Portugu$([char]0xEA)s")
+Set-GuiLanguage 'en'
 # Themes: each has a readable color for every role and parses; picking one recolors the open window,
 # its status texts and its icon, and is saved for the next start (and its dialogs).
 $themes = @((Get-GuiThemes).Keys)
@@ -222,7 +228,7 @@ $gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminHelpText.Text)")
 $missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('CustomEditor', 'CustomEditorHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } } })
 Check 'admin part: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
     $editor[2] -ceq 'Change the mode, bots and bot strength of your own custom rooms in the browser.' -and $editorDe -ceq $gui.Languages.de.CustomEditor -and
-    $gm[0] -ceq 'Open admin page' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 5)
+    $gm[0] -ceq 'Open admin page' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
 $gui.Servers = @(); $gui.Accounts = @(); $gui.Roles = $null; $gui.RolesServer = ''
 
 # The game folder: the Ring of Elysium folder and the DirectX 12 box (its XVersion folder).
