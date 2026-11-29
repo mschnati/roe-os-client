@@ -54,7 +54,8 @@
 # Steam is closed.
 #
 # GM accounts: --admin (with --server and --name as for a join) opens the server's admin page in the
-# browser with a one-time login link, as join-roe-os.cmd admin.
+# browser with a one-time login link, as join-roe-os.cmd admin; for a custom room editor account the
+# same page shows only its custom rooms (the custom room editor).
 #
 # Game files: before a join, join-roe-os.py checks the files other launchers and lobby patchers change (the
 # .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install and looks
@@ -1196,7 +1197,8 @@ def parse_arguments(argv):
                         help=f'write every server\'s accounts (their keys!) into one file ({BACKUP_FILE} by default) for another computer')
     backup.add_argument('--import', dest='import_', metavar='FILE', help='merge such a file (also from join-roe-os.cmd export) into this computer')
     parser.add_argument('--admin', action='store_true',
-                        help="GM accounts: open the server's admin page in the browser (with --server and --name as for a join)")
+                        help="GM and custom room editor accounts: open the server's admin page or custom room editor in the browser "
+                             "(with --server and --name as for a join)")
     parser.add_argument('--skip-file-check', action='store_true',
                         help='no check of the game files (the ones other launchers change) before the join')
     parser.add_argument('--steam-setup', nargs='?', const='on', choices=('on', 'off'),
@@ -1208,11 +1210,17 @@ def parse_arguments(argv):
     return parser.parse_args(argv)
 
 
-# --- The admin page (GM accounts) ---------------------------------------------------------------
+# --- The admin page (GM and custom room editor accounts) -----------------------------------------
 def account_role(reply):
-    """'admin', 'gm' or 'player' from the answer to ROLE; '' for an unknown key, an older server or no
-    answer. An admin is a GM that may also change the server's technical settings."""
-    return {'OK admin': 'admin', 'OK gm': 'gm', 'OK player': 'player'}.get(reply or '', '')
+    """'admin', 'gm', 'editor' or 'player' from the answer to ROLE; '' for an unknown key, an older server
+    or no answer. An admin is a GM that may also change the server's technical settings; an editor is a
+    player who may change their own custom rooms on the admin page (the custom room editor)."""
+    return {'OK admin': 'admin', 'OK gm': 'gm', 'OK editor': 'editor', 'OK player': 'player'}.get(reply or '', '')
+
+
+def admin_page_name(role):
+    """What the admin page is for an account's role: the custom room editor for an editor."""
+    return 'custom room editor' if role == 'editor' else 'admin page'
 
 
 def domain_host(host):
@@ -1248,12 +1256,13 @@ def admin_link(reply, host):
 
 
 def admin_page(request, entry, host):
-    """The login link for a saved account (its role first: a player's account asks for no ticket)."""
+    """(login link, problem, role) for a saved account (its role first: a player's account asks for no ticket)."""
     if not entry or not entry.get('token'):
-        return None, 'Choose a saved account of this server (one with a key).'
-    if account_role(request(f'ROLE {entry["token"]}')) == 'player':
-        return None, 'This account has no GM rights on this server.'
-    return admin_link(request(f'WEB {entry["token"]}'), host)
+        return None, 'Choose a saved account of this server (one with a key).', ''
+    role = account_role(request(f'ROLE {entry["token"]}'))
+    if role == 'player':
+        return None, 'This account has no GM rights on this server.', role
+    return *admin_link(request(f'WEB {entry["token"]}'), host), role
 
 
 MAX_ADDRESSES = 64
@@ -1528,7 +1537,7 @@ def backup_command(options, settings, root=None, question=ask):
 
 
 def admin_command(options, settings, opener=None):
-    """--admin: the server and the account as for a join, then the browser at the admin page."""
+    """--admin: the server and the account as for a join, then the browser at the admin page (or custom room editor)."""
     servers = offered_servers(settings)
     server = choose_server(servers, options.server).strip()
     if not server:
@@ -1548,10 +1557,10 @@ def admin_command(options, settings, opener=None):
     if not entry:
         raise Failure(f'No saved account named {options.name} for this server.' if options.name else
                       'Choose a saved account: the admin page is for existing GM accounts.')
-    url, problem = admin_page(lambda line: account(ip, 8002, folder, line), entry, host)
+    url, problem, role = admin_page(lambda line: account(ip, 8002, folder, line), entry, host)
     if problem:
         raise Failure(problem)
-    print(f'Opening the admin page for {entry["name"]} in your browser (the link works once, for one minute).')
+    print(f'Opening the {admin_page_name(role)} for {entry["name"]} in your browser (the link works once, for one minute).')
     if opener is None:
         import webbrowser
         opener = webbrowser.open

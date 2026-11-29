@@ -90,6 +90,10 @@ If the server's host made your account a GM, the window shows **Advanced > Open 
 page** for it: your browser opens the server's admin page (bots, matchmaking, status), logged in
 as that account. No password: the link works once, for one minute.
 
+If the server lets your account edit its own custom rooms, the same place shows **Open the custom
+room editor**: in the browser you change the mode, bots and bot strength of the custom rooms you
+opened.
+
 ## More
 
 - **Console version:** the same join-roe-os.cmd, started in a command prompt (with or without

@@ -57,7 +57,8 @@ exit /b 1
 # and Play. "Set up starting through Steam": Steam's Play button through the window (below). Under
 # "Advanced": the firewall rules (on, off, reset, show), the account backup
 # (export, import) and the log; for an account with GM rights on the selected server (ROLE) also
-# "Open the admin page" (for others it is not shown; the server checks the rights again).
+# "Open the admin page", for an account that may edit its own custom rooms "Open the custom room
+# editor" (for others it is not shown; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -121,7 +122,8 @@ exit /b 1
 #
 # GM accounts: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin page in
 # the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
-# it is https://admin.<the server's domain>). Other accounts are told they have no GM rights.
+# it is https://admin.<the server's domain>); for a custom room editor account the same page shows only
+# its custom rooms. Other accounts are told they have no GM rights.
 #
 # Steam: with the launch option "<this file>" %command% Steam's Play button starts join-roe-os.cmd with the
 # game's command line; it joins the server and account of join-roe-os.cmd steam-setup (else the last used
@@ -1681,12 +1683,14 @@ function Connect-Account([string]$Ip, [string]$Folder, $Accounts, $Entry, [strin
     return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service }
 }
 # --- The admin page (GM accounts) ------------------------------------------------------------
-# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'player', or '' (an
-# unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
-# for gm and admin (an admin is a GM that may also change the server's technical settings).
+# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
+# (an unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
+# for gm and admin (an admin is a GM that may also change the server's technical settings) and
+# "Open the custom room editor" for editor (a player who may change their own custom rooms there).
 function Get-AccountRole([string]$Reply) {
     if ($Reply -ceq 'OK admin') { return 'admin' }
     if ($Reply -ceq 'OK gm') { return 'gm' }
+    if ($Reply -ceq 'OK editor') { return 'editor' }
     if ($Reply -ceq 'OK player') { return 'player' }
     return ''
 }
@@ -1720,14 +1724,22 @@ function Get-AdminLink([string]$Reply, [string]$HostName) {
     $result.Url = "$base/login?ticket=$ticket"
     return $result
 }
+# What the admin page is for an account's role: the custom room editor for an editor.
+function Get-AdminPageName([string]$Role) {
+    if ($Role -eq 'editor') { return 'custom room editor' }
+    return 'admin page'
+}
 # Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket.
+# a player's account never asks for a ticket. Role: the account's role.
 function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry) {
-    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).' } }
-    if ((Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")) -eq 'player') {
-        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.' }
+    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
+    $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
+    if ($role -eq 'player') {
+        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
     }
-    return Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName
+    $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName
+    $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
+    return $link
 }
 
 # Our voice DLL in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
@@ -2247,7 +2259,7 @@ function Invoke-Work([string]$Command, [hashtable]$Arguments, [string]$Event = '
 
 # --- Work in the background --------------------------------------------------------------------
 # The selected server: its name, version and who plays where; refreshes the names of its saved
-# accounts (renamed in the game) and their roles (Roles: key -> admin, gm or player, ROLE).
+# accounts (renamed in the game) and their roles (Roles: key -> admin, gm, editor or player, ROLE).
 function Invoke-ServerJob([string]$Server) {
     $ips = Resolve-ServerIps (Get-ServerHost $Server)
     $folder = Get-AccountFolder $Server
@@ -2269,7 +2281,7 @@ function Invoke-StatsJob([string]$Server) {
     $ip = (Resolve-ServerIps (Get-ServerHost $Server))[0]
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
-# Advanced > Open the admin page: the login link of the account (Token) in the browser.
+# Advanced > Open the admin page (or the custom room editor): the login link of the account (Token) in the browser.
 function Invoke-AdminJob([string]$Server, [string]$Token) {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
@@ -2305,10 +2317,10 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     }
     return $result
 }
-# Whether the admin page's part shows for an account (Entry) of the server: only with GM rights
-# there, as a GM or an admin (Roles from Invoke-ServerJob of that server).
+# Whether the admin page's part shows for an account (Entry) of the server: only with rights there,
+# as a GM, an admin or a custom room editor (Roles from Invoke-ServerJob of that server).
 function Test-ShowAdmin($Roles, $Entry) {
-    return [bool]($Roles -and $Entry -and $Entry.token -and ($Roles[$Entry.token] -eq 'gm' -or $Roles[$Entry.token] -eq 'admin'))
+    return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor'))
 }
 # Play: the same steps as the console's main part, with the window's answers. Token and AccountName:
 # the saved account (New: a new one); UseVoice false: no voice chat this time; Extra: started by
@@ -2467,6 +2479,8 @@ function Get-GuiLanguages {
   "Admin": "Open admin page",
   "BackupHelp": "Export your account keys to use them on another PC. Keep the backup private.",
   "AdminHelp": "This account can manage bots, matchmaking and server status in the browser.",
+  "CustomEditor": "Open the custom room editor",
+  "CustomEditorHelp": "Change the mode, bots and bot strength of your own custom rooms in the browser.",
   "Cancel": "Cancel",
   "Ok": "OK",
   "Address": "Server address (IP or domain)",
@@ -2555,6 +2569,8 @@ function Get-GuiLanguages {
   "Admin": "\u00c5bn adminsiden",
   "BackupHelp": "Eksport\u00e9r dine konton\u00f8gler for at bruge dem p\u00e5 en anden pc. Hold sikkerhedskopien privat.",
   "AdminHelp": "Denne konto kan administrere bots, matchmaking og serverstatus i browseren.",
+  "CustomEditor": "\u00c5bn editoren til brugerdefinerede rum",
+  "CustomEditorHelp": "Skift tilstand, bots og botstyrke i dine egne brugerdefinerede rum i browseren.",
   "Cancel": "Annuller",
   "Ok": "OK",
   "Address": "Serveradresse (IP eller dom\u00e6ne)",
@@ -2643,6 +2659,8 @@ function Get-GuiLanguages {
   "Admin": "Adminseite \u00f6ffnen",
   "BackupHelp": "Exportiere deine Kontoschl\u00fcssel f\u00fcr einen anderen PC. Bewahre die Sicherung vertraulich auf.",
   "AdminHelp": "Mit diesem Konto kannst du Bots, Matchmaking und Serverstatus im Browser verwalten.",
+  "CustomEditor": "Editor f\u00fcr eigene R\u00e4ume \u00f6ffnen",
+  "CustomEditorHelp": "Modus, Bots und Bot-St\u00e4rke deiner eigenen benutzerdefinierten R\u00e4ume im Browser \u00e4ndern.",
   "Cancel": "Abbrechen",
   "Ok": "OK",
   "Address": "Serveradresse (IP oder Domain)",
@@ -2731,6 +2749,8 @@ function Get-GuiLanguages {
   "Admin": "Ouvrir l\u2019administration",
   "BackupHelp": "Exportez les cl\u00e9s de vos comptes pour les utiliser sur un autre PC. Gardez cette sauvegarde priv\u00e9e.",
   "AdminHelp": "Ce compte peut g\u00e9rer les bots, le matchmaking et l\u2019\u00e9tat du serveur dans le navigateur.",
+  "CustomEditor": "Ouvrir l\u2019\u00e9diteur de salons personnalis\u00e9s",
+  "CustomEditorHelp": "Modifiez le mode, les bots et leur niveau dans vos propres salons personnalis\u00e9s depuis le navigateur.",
   "Cancel": "Annuler",
   "Ok": "OK",
   "Address": "Adresse du serveur (IP ou domaine)",
@@ -2819,6 +2839,8 @@ function Get-GuiLanguages {
   "Admin": "Abrir administraci\u00f3n",
   "BackupHelp": "Exporta las claves de tus cuentas para usarlas en otro PC. Guarda la copia en privado.",
   "AdminHelp": "Esta cuenta puede gestionar los bots, el emparejamiento y el estado del servidor desde el navegador.",
+  "CustomEditor": "Abrir el editor de salas personalizadas",
+  "CustomEditorHelp": "Cambia el modo, los bots y su dificultad en tus propias salas personalizadas desde el navegador.",
   "Cancel": "Cancelar",
   "Ok": "Aceptar",
   "Address": "Direcci\u00f3n del servidor (IP o dominio)",
@@ -3593,7 +3615,7 @@ $(Get-GuiTheme $HighContrast $Theme)
           <Button x:Name="LogButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Log}"/>
         </WrapPanel>
         <StackPanel x:Name="AdminPanel" Margin="0,6,0,0" Visibility="Collapsed">
-          <TextBlock TextWrapping="Wrap" Text="{DynamicResource Ui.AdminHelp}"/>
+          <TextBlock x:Name="AdminHelpText" TextWrapping="Wrap" Text="{DynamicResource Ui.AdminHelp}"/>
           <WrapPanel Margin="0,6,0,0">
             <Button x:Name="AdminButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Admin}"/>
           </WrapPanel>
@@ -3647,7 +3669,7 @@ $(Get-GuiTheme $HighContrast $Theme)
 function Get-GuiControlNames {
     return @('ThemePanel', 'ThemeBox', 'LanguageBox', 'ServerBox', 'AddServerButton', 'RegionTable', 'ServerStats', 'AccountBox', 'GameBox', 'BrowseButton', 'Dx12Box', 'GameNote', 'VoiceBox', 'VoiceButton', 'VoiceNote',
         'PlayButton', 'StatusText', 'DetailsButton', 'DetailsBox', 'AdvancedBox', 'FirewallText', 'FirewallOnButton', 'FirewallOffButton', 'FirewallResetButton',
-        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminPanel', 'AdminButton', 'VoiceLabel', 'VoiceStatus', 'SteamBar', 'SteamBarText',
+        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminPanel', 'AdminHelpText', 'AdminButton', 'VoiceLabel', 'VoiceStatus', 'SteamBar', 'SteamBarText',
         'SteamCancelButton', 'SteamText', 'SteamSetButton', 'SteamOffButton', 'SteamAutoBox', 'SteamSetupBox', 'SteamLineBox', 'SteamCopyButton', 'SteamAutoLabel')
 }
 function Get-InputXaml([bool]$HighContrast = [Windows.SystemParameters]::HighContrast, [string]$Theme = "$($gui.Theme)") {
@@ -3951,19 +3973,27 @@ function Get-SelectedAccount {
     if ($index -ge 0 -and $index -lt @($gui.Accounts).Count) { return $gui.Accounts[$index] }
     return $null
 }
-# The admin page's part under Advanced: there only for an account with GM rights on the selected server.
+# The admin page's part under Advanced: there only for an account with GM rights on the selected
+# server, or as the custom room editor for an editor account (its own help text and button).
 function Update-AdminPanel {
     $roles = if ($gui.RolesServer -and $gui.RolesServer -eq (Get-SelectedServer)) { $gui.Roles } else { $null }
-    $gui.C.AdminPanel.Visibility = if (Test-ShowAdmin $roles (Get-SelectedAccount)) { 'Visible' } else { 'Collapsed' }
+    $entry = Get-SelectedAccount
+    $show = Test-ShowAdmin $roles $entry
+    $gui.C.AdminPanel.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
+    $editor = $show -and $roles[$entry.token] -eq 'editor'
+    $gui.C.AdminHelpText.SetResourceReference([Windows.Controls.TextBlock]::TextProperty, $(if ($editor) { 'Ui.CustomEditorHelp' } else { 'Ui.AdminHelp' }))
+    $gui.C.AdminButton.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, $(if ($editor) { 'Ui.CustomEditor' } else { 'Ui.Admin' }))
 }
 function Open-GuiAdmin {
     $server = Get-SelectedServer
     $entry = Get-SelectedAccount
     if (-not $server -or -not $entry -or -not $entry.token -or $gui.SideJob) { return }
-    Add-Line "Opening the admin page for $($entry.name) ..."
+    $role = if ($gui.Roles -and $gui.RolesServer -eq $server) { $gui.Roles[$entry.token] } else { '' }
+    $gui.AdminPage = Get-AdminPageName $role
+    Add-Line "Opening the $($gui.AdminPage) for $($entry.name) ..."
     Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)" } {
         param($done)
-        if ($done.Ok) { Add-Line 'The admin page is open in your browser (its login link works once, for one minute).' } else { Add-Line "Could not open the admin page: $($done.Message)" 'error' }
+        if ($done.Ok) { Add-Line "The $($gui.AdminPage) is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the $($gui.AdminPage): $($done.Message)" 'error' }
     }
 }
 function Request-ServerInfo {
@@ -4558,7 +4588,7 @@ try {
     $steamGame = Find-SteamGame $argText
     if ($steamGame) { $argText = $steamGame.Before.Trim() }
     $usage = ('Usage: join-roe-os.cmd [--console] [--skip-file-check] [-Server <address>] [-Name <name>] | firewall [on|off|reset] | voice [on|off] | export [FILE] | import FILE' + "`n" +
-        'For GM accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page)' + "`n" +
+        'For GM and custom room editor accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page or custom room editor)' + "`n" +
         'Start through Steam: join-roe-os.cmd [-Server <address>] [-Name <name>] steam-setup [off] (the launch option line, set in Steam if you want)' + "`n" +
         'The window: join-roe-os.cmd without arguments, or join-roe-os.cmd --window')
     $arguments = Read-Arguments $argText
@@ -4621,7 +4651,7 @@ try {
         exit 0
     }
     if ($command -eq 'admin') {
-        # The admin page (GM accounts): the server and the account as for a join, then the browser.
+        # The admin page (GM and custom room editor accounts): the server and the account as for a join, then the browser.
         $failed = 'Could not open the admin page: '
         $serverList = @(Get-OfferedServers $settings)
         $server = "$(Select-Server $serverList $givenServer)".Trim()
@@ -4636,7 +4666,7 @@ try {
         if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
         $link = Request-AdminLink $serverIp $folder $hostName $entry
         if ($link.Problem) { throw $link.Problem }
-        Write-Host "Opening the admin page for $($entry.name) in your browser (the link works once, for one minute)."
+        Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url
         exit 0
     }

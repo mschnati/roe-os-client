@@ -7,6 +7,11 @@ CHANGELOG.md.
 
 ## Unreleased
 
+- Custom room editor: for an account the server lets edit its own custom rooms (`ROLE` answers
+  `OK editor`), **Advanced** shows **Open the custom room editor**. The browser opens the admin
+  page logged in as that account, showing only **My custom rooms**: change the mode, bots and
+  bot strength of the rooms you opened. The texts are in all five languages. `join-roe-os.cmd admin` and
+  `python3 join-roe-os.py --admin` work for these accounts too. The same in with-steam/join-roe-os.cmd.
 - The window has color themes: **Theme** at the top right, next to the language. 35 to choose
   from, among them Catppuccin, Rosé Pine, Tokyo Night, Nord, Dracula, One Dark Pro, Monokai,
   Gruvbox, Solarized, GitHub and light ones; Elysium is the look so far. The window changes at

@@ -206,8 +206,23 @@ Update-AdminPanel
 $other = "$($gui.C.AdminPanel.Visibility)"
 Check 'admin part: GM only' ($shown -eq 'Visible' -and $player -eq 'Collapsed' -and $new -eq 'Collapsed' -and $other -eq 'Collapsed')
 Check 'admin shown' ((Test-ShowAdmin @{ $ga = 'gm' } ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'player' } ([pscustomobject]@{ token = $ga })) -and
-    (Test-ShowAdmin @{ $ga = 'admin' } ([pscustomobject]@{ token = $ga })) -and
+    (Test-ShowAdmin @{ $ga = 'admin' } ([pscustomobject]@{ token = $ga })) -and (Test-ShowAdmin @{ $ga = 'editor' } ([pscustomobject]@{ token = $ga })) -and
     -not (Test-ShowAdmin $null ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'gm' } $null) -and -not (Test-ShowAdmin @{ '' = 'gm' } ([pscustomobject]@{ token = '' })))
+# A custom room editor (custom.own): the same part with its own help text and button, in every language.
+$gui.RolesServer = 'a.example'
+$gui.Roles = @{ $ga = 'editor'; $gb = 'player' }
+Update-AdminPanel
+$editor = @("$($gui.C.AdminPanel.Visibility)", "$($gui.C.AdminButton.Content)", "$($gui.C.AdminHelpText.Text)")
+Set-GuiLanguage 'de'
+$editorDe = "$($gui.C.AdminButton.Content)"
+Set-GuiLanguage 'en'
+$gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
+Update-AdminPanel
+$gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminHelpText.Text)")
+$missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('CustomEditor', 'CustomEditorHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } } })
+Check 'admin part: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
+    $editor[2] -ceq 'Change the mode, bots and bot strength of your own custom rooms in the browser.' -and $editorDe -ceq $gui.Languages.de.CustomEditor -and
+    $gm[0] -ceq 'Open admin page' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 5)
 $gui.Servers = @(); $gui.Accounts = @(); $gui.Roles = $null; $gui.RolesServer = ''
 
 # The game folder: the Ring of Elysium folder and the DirectX 12 box (its XVersion folder).
