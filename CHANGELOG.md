@@ -7,6 +7,9 @@ CHANGELOG.md.
 
 ## Unreleased
 
+- **Open the custom room editor** (and **Open admin page** for GMs and admins) is no longer hidden
+  under **Advanced**: it sits right of the **Advanced settings** header, shown only for accounts
+  with those rights. Its help text is now the button's tooltip. The same in with-steam/join-roe-os.cmd.
 - The window speaks Russian (Русский) and Brazilian Portuguese (Português) too: both in the
   language box, every text translated, the Start through Steam section in with-steam/join-roe-os.cmd
   as well. A Windows set to Russian or Portuguese opens in that language until you pick another.

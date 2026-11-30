@@ -56,9 +56,9 @@ exit /b 1
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. "Set up starting through Steam": Steam's Play button through the window (below). Under
 # "Advanced": the firewall rules (on, off, reset, show), the account backup
-# (export, import) and the log; for an account with GM rights on the selected server (ROLE) also
-# "Open the admin page", for an account that may edit its own custom rooms "Open the custom room
-# editor" (for others it is not shown; the server checks the rights again).
+# (export, import) and the log. Right of the "Advanced" header, for an account with GM rights on
+# the selected server (ROLE): "Open the admin page", for an account that may edit its own custom
+# rooms: "Open the custom room editor" (for others it is not shown; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -2281,7 +2281,7 @@ function Invoke-StatsJob([string]$Server) {
     $ip = (Resolve-ServerIps (Get-ServerHost $Server))[0]
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
-# Advanced > Open the admin page (or the custom room editor): the login link of the account (Token) in the browser.
+# Open the admin page (or the custom room editor), right of Advanced: the login link of the account (Token) in the browser.
 function Invoke-AdminJob([string]$Server, [string]$Token) {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
@@ -2317,7 +2317,7 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     }
     return $result
 }
-# Whether the admin page's part shows for an account (Entry) of the server: only with rights there,
+# Whether the admin page's button shows for an account (Entry) of the server: only with rights there,
 # as a GM, an admin or a custom room editor (Roles from Invoke-ServerJob of that server).
 function Test-ShowAdmin($Roles, $Entry) {
     return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor'))
@@ -3569,6 +3569,8 @@ $(Get-GuiTheme $HighContrast $Theme)
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
         <StackPanel>
+          <DockPanel>
+          <ContentPresenter DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Content="{TemplateBinding Tag}"/>
           <ToggleButton HorizontalAlignment="Left" Content="{TemplateBinding Header}" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}">
             <ToggleButton.FocusVisualStyle>
               <Style TargetType="Control">
@@ -3591,6 +3593,7 @@ $(Get-GuiTheme $HighContrast $Theme)
               </ControlTemplate.Triggers>
             </ControlTemplate></ToggleButton.Template>
           </ToggleButton>
+          </DockPanel>
           <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
         </StackPanel>
         <ControlTemplate.Triggers>
@@ -3780,6 +3783,9 @@ $(Get-GuiTheme $HighContrast $Theme)
           </StackPanel>
         </Expander>
         <Expander x:Name="AdvancedBox" Header="{DynamicResource Ui.Advanced}">
+          <Expander.Tag>
+            <Button x:Name="AdminButton" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True" Content="{DynamicResource Ui.Admin}" ToolTip="{DynamicResource Ui.AdminHelp}"/>
+          </Expander.Tag>
       <StackPanel Margin="0,6,0,0">
         <TextBlock x:Name="FirewallText" TextWrapping="Wrap"/>
         <WrapPanel Margin="0,6,0,0">
@@ -3794,12 +3800,6 @@ $(Get-GuiTheme $HighContrast $Theme)
           <Button x:Name="ImportButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Import}"/>
           <Button x:Name="LogButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Log}"/>
         </WrapPanel>
-        <StackPanel x:Name="AdminPanel" Margin="0,6,0,0" Visibility="Collapsed">
-          <TextBlock x:Name="AdminHelpText" TextWrapping="Wrap" Text="{DynamicResource Ui.AdminHelp}"/>
-          <WrapPanel Margin="0,6,0,0">
-            <Button x:Name="AdminButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Admin}"/>
-          </WrapPanel>
-        </StackPanel>
       </StackPanel>
         </Expander>
       </StackPanel>
@@ -3849,7 +3849,7 @@ $(Get-GuiTheme $HighContrast $Theme)
 function Get-GuiControlNames {
     return @('ThemePanel', 'ThemeBox', 'LanguageBox', 'ServerBox', 'AddServerButton', 'RegionTable', 'ServerStats', 'AccountBox', 'GameBox', 'BrowseButton', 'Dx12Box', 'GameNote', 'VoiceBox', 'VoiceButton', 'VoiceNote',
         'PlayButton', 'StatusText', 'DetailsButton', 'DetailsBox', 'AdvancedBox', 'FirewallText', 'FirewallOnButton', 'FirewallOffButton', 'FirewallResetButton',
-        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminPanel', 'AdminHelpText', 'AdminButton', 'VoiceLabel', 'VoiceStatus', 'SteamBar', 'SteamBarText',
+        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminButton', 'VoiceLabel', 'VoiceStatus', 'SteamBar', 'SteamBarText',
         'SteamCancelButton', 'SteamText', 'SteamSetButton', 'SteamOffButton', 'SteamAutoBox', 'SteamSetupBox', 'SteamLineBox', 'SteamCopyButton', 'SteamAutoLabel')
 }
 function Get-InputXaml([bool]$HighContrast = [Windows.SystemParameters]::HighContrast, [string]$Theme = "$($gui.Theme)") {
@@ -4145,7 +4145,7 @@ function Update-AccountList {
     } finally {
         $gui.Updating = $false
     }
-    Update-AdminPanel
+    Update-AdminButton
 }
 # The selected account's saved entry, or $null for "Create a new account".
 function Get-SelectedAccount {
@@ -4153,15 +4153,17 @@ function Get-SelectedAccount {
     if ($index -ge 0 -and $index -lt @($gui.Accounts).Count) { return $gui.Accounts[$index] }
     return $null
 }
-# The admin page's part under Advanced: there only for an account with GM rights on the selected
-# server, or as the custom room editor for an editor account (its own help text and button).
-function Update-AdminPanel {
+# The admin page's button, right of the Advanced header: there only for an account with GM rights on
+# the selected server, or as the custom room editor for an editor account (its own text and tooltip).
+function Update-AdminButton {
     $roles = if ($gui.RolesServer -and $gui.RolesServer -eq (Get-SelectedServer)) { $gui.Roles } else { $null }
     $entry = Get-SelectedAccount
     $show = Test-ShowAdmin $roles $entry
-    $gui.C.AdminPanel.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
+    $gui.C.AdminButton.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
     $editor = $show -and $roles[$entry.token] -eq 'editor'
-    $gui.C.AdminHelpText.SetResourceReference([Windows.Controls.TextBlock]::TextProperty, $(if ($editor) { 'Ui.CustomEditorHelp' } else { 'Ui.AdminHelp' }))
+    $help = if ($editor) { 'Ui.CustomEditorHelp' } else { 'Ui.AdminHelp' }
+    $gui.C.AdminButton.SetResourceReference([Windows.FrameworkElement]::ToolTipProperty, $help)
+    $gui.C.AdminButton.SetResourceReference([Windows.Automation.AutomationProperties]::HelpTextProperty, $help)
     $gui.C.AdminButton.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, $(if ($editor) { 'Ui.CustomEditor' } else { 'Ui.Admin' }))
 }
 function Open-GuiAdmin {
@@ -4202,7 +4204,7 @@ function Show-ServerInfo($Done) {
         Update-AccountList
         if ($index -lt $gui.C.AccountBox.Items.Count) { $gui.C.AccountBox.SelectedIndex = $index }
     }
-    Update-AdminPanel
+    Update-AdminButton
 }
 # While the window is open (Start-Gui's timer): the region table of the selected server again, from a
 # server that answered STATS, only while the worker has nothing else to do and no game is joined or
@@ -4677,7 +4679,7 @@ function Start-Gui([string]$Code) {
     Set-GuiNote $gui.C.StatusText Ready muted
 
     Add-Handler $gui.C.ServerBox 'SelectionChanged' { if (-not $gui.Updating) { $gui.Roles = $null; $gui.RolesServer = ''; Update-AccountList; Request-ServerInfo } }
-    Add-Handler $gui.C.AccountBox 'SelectionChanged' { if (-not $gui.Updating) { Update-AdminPanel } }
+    Add-Handler $gui.C.AccountBox 'SelectionChanged' { if (-not $gui.Updating) { Update-AdminButton } }
     Add-Handler $gui.C.AdminButton 'Click' { Open-GuiAdmin }
     Add-Handler $gui.C.AddServerButton 'Click' { Add-GuiServer }
     Add-Handler $gui.C.BrowseButton 'Click' { Select-GameFolder }

@@ -160,7 +160,8 @@ Check 'check box: only the box' ($null -eq $gui.C.VoiceBox.Content -and $gui.C.V
     (Test-HitsVoiceBox ($box.X + $gui.C.VoiceBox.ActualWidth / 2) $middle) -and -not (Test-HitsVoiceBox ($label.X + 3) $labelMiddle) -and
     -not (Test-HitsVoiceBox ($button.X - 10) $middle) -and $label.X -ge ($box.X + $gui.C.VoiceBox.ActualWidth))
 Check 'no Steam part' ((Get-GuiXaml) -notmatch 'Steam[A-Z]' -and -not $gui.C.AdvancedBox.IsExpanded -and
-    (Get-Ancestors $gui.C.AdminButton).Contains($gui.C.AdvancedBox) -and -not (Get-Ancestors $gui.C.PlayButton).Contains($gui.C.AdvancedBox))
+    (Get-Ancestors $gui.C.AdminButton -Visual).Contains($gui.C.AdvancedBox) -and -not (Get-Ancestors $gui.C.AdminButton).Contains($gui.C.AdvancedBox) -and
+    -not (Get-Ancestors $gui.C.PlayButton).Contains($gui.C.AdvancedBox))
 $dialog = [Windows.Markup.XamlReader]::Parse((Get-InputXaml))
 Check 'input dialog' ($dialog.FindName('AnswerBox') -and $dialog.FindName('OkButton') -and $dialog.FindName('PromptText'))
 # While the game runs the admin page still opens (its own worker); not twice at once.
@@ -171,8 +172,8 @@ $gui.SideJob = 'Invoke-AdminJob'
 Update-Controls
 Check 'admin while playing' ($ok -and -not $gui.C.AdminButton.IsEnabled)
 $gui.Playing = $false; $gui.GameRunning = $false; $gui.SideJob = $null
-# The admin page's part: hidden until the selected account is a GM on the selected server.
-Check 'admin part hidden' ("$($gui.C.AdminPanel.Visibility)" -eq 'Collapsed')
+# The admin page's button: hidden until the selected account is a GM on the selected server.
+Check 'admin button hidden' ("$($gui.C.AdminButton.Visibility)" -eq 'Collapsed')
 $ga = 'a' * 64; $gb = 'b' * 64
 $gui.Servers = @([pscustomobject]@{ address = 'a.example' })
 [void]$gui.C.ServerBox.Items.Add('a.example')
@@ -182,37 +183,83 @@ foreach ($n in @('Anna', 'Ben', 'Create a new account')) { [void]$gui.C.AccountB
 $gui.C.AccountBox.SelectedIndex = 0
 $gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
 $gui.RolesServer = 'a.example'
-Update-AdminPanel
-$shown = "$($gui.C.AdminPanel.Visibility)"
+Update-AdminButton
+$shown = "$($gui.C.AdminButton.Visibility)"
 $gui.C.AccountBox.SelectedIndex = 1
-Update-AdminPanel
-$player = "$($gui.C.AdminPanel.Visibility)"
+Update-AdminButton
+$player = "$($gui.C.AdminButton.Visibility)"
 $gui.C.AccountBox.SelectedIndex = 2
-Update-AdminPanel
-$new = "$($gui.C.AdminPanel.Visibility)"
+Update-AdminButton
+$new = "$($gui.C.AdminButton.Visibility)"
 $gui.C.AccountBox.SelectedIndex = 0
 $gui.RolesServer = 'b.example'
-Update-AdminPanel
-$other = "$($gui.C.AdminPanel.Visibility)"
-Check 'admin part: GM only' ($shown -eq 'Visible' -and $player -eq 'Collapsed' -and $new -eq 'Collapsed' -and $other -eq 'Collapsed')
+Update-AdminButton
+$other = "$($gui.C.AdminButton.Visibility)"
+Check 'admin button: GM only' ($shown -eq 'Visible' -and $player -eq 'Collapsed' -and $new -eq 'Collapsed' -and $other -eq 'Collapsed')
 Check 'admin shown' ((Test-ShowAdmin @{ $ga = 'gm' } ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'player' } ([pscustomobject]@{ token = $ga })) -and
     (Test-ShowAdmin @{ $ga = 'admin' } ([pscustomobject]@{ token = $ga })) -and (Test-ShowAdmin @{ $ga = 'editor' } ([pscustomobject]@{ token = $ga })) -and
     -not (Test-ShowAdmin $null ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'gm' } $null) -and -not (Test-ShowAdmin @{ '' = 'gm' } ([pscustomobject]@{ token = '' })))
-# A custom room editor (custom.own): the same part with its own help text and button, in every language.
+# A custom room editor (custom.own): the same button with its own text and tooltip, in every language.
 $gui.RolesServer = 'a.example'
 $gui.Roles = @{ $ga = 'editor'; $gb = 'player' }
-Update-AdminPanel
-$editor = @("$($gui.C.AdminPanel.Visibility)", "$($gui.C.AdminButton.Content)", "$($gui.C.AdminHelpText.Text)")
+Update-AdminButton
+$editor = @("$($gui.C.AdminButton.Visibility)", "$($gui.C.AdminButton.Content)", "$($gui.C.AdminButton.ToolTip)")
 Set-GuiLanguage 'de'
 $editorDe = "$($gui.C.AdminButton.Content)"
 Set-GuiLanguage 'en'
 $gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
-Update-AdminPanel
-$gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminHelpText.Text)")
+Update-AdminButton
+$gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminButton.ToolTip)")
 $missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('CustomEditor', 'CustomEditorHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } } })
-Check 'admin part: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
+Check 'admin button: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
     $editor[2] -ceq 'Change the mode, bots and bot strength of your own custom rooms in the browser.' -and $editorDe -ceq $gui.Languages.de.CustomEditor -and
     $gm[0] -ceq 'Open admin page' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
+# Right of the Advanced header, not inside Advanced: on its row, right-aligned, clear of its caption in every
+# language and role at the window's width; the opened part starts below it.
+function Get-Descendant($Element, [type]$Type) {
+    for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($Element); $i++) {
+        $child = [Windows.Media.VisualTreeHelper]::GetChild($Element, $i)
+        if ($child -is $Type) { return $child }
+        $found = Get-Descendant $child $Type
+        if ($null -ne $found) { return $found }
+    }
+    return $null
+}
+$root = $window.Content
+$advanced = $gui.C.AdvancedBox
+$admin = $gui.C.AdminButton
+$clash = @()
+foreach ($role in @('gm', 'editor')) {
+    $gui.Roles = @{ $ga = $role; $gb = 'player' }
+    Update-AdminButton
+    foreach ($l in $gui.Languages.PSObject.Properties) {
+        Set-GuiLanguage $l.Name
+        $root.Measure([Windows.Size]::new(664, [double]::PositiveInfinity))
+        $root.Arrange([Windows.Rect]::new(0, 0, 664, $root.DesiredSize.Height))
+        $root.UpdateLayout()
+        $toggle = Get-Descendant $advanced ([Windows.Controls.Primitives.ToggleButton])
+        $caption = Get-Descendant $toggle ([Windows.Controls.TextBlock])
+        $b = $admin.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
+        $t = $toggle.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
+        $c = $caption.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
+        $want = if ($role -eq 'editor') { $l.Value.CustomEditor } else { $l.Value.Admin }
+        $ok = "$($admin.Content)" -ceq $want -and "$($admin.ToolTip)" -ceq $(if ($role -eq 'editor') { $l.Value.CustomEditorHelp } else { $l.Value.AdminHelp }) -and
+            $admin.ActualWidth -gt 0 -and [math]::Abs($b.X + $admin.ActualWidth - $advanced.ActualWidth) -lt 1 -and
+            $c.X + $caption.DesiredSize.Width + 8 -le $b.X -and $caption.ActualWidth -ge $caption.DesiredSize.Width - 0.5 -and
+            [math]::Abs(($b.Y + $admin.ActualHeight / 2) - ($t.Y + $toggle.ActualHeight / 2)) -lt 1.5
+        if (-not $ok) { $clash += "$role.$($l.Name)" }
+    }
+}
+Set-GuiLanguage 'en'
+$advanced.IsExpanded = $true
+$root.UpdateLayout()
+$below = $gui.C.FirewallText.TranslatePoint([Windows.Point]::new(0, 0), $advanced).Y -ge $admin.TranslatePoint([Windows.Point]::new(0, 0), $advanced).Y + $admin.ActualHeight
+$advanced.IsExpanded = $false
+$root.UpdateLayout()
+Check 'admin button: right of the Advanced header' (-not $clash.Count -and $below -and "$($admin.Visibility)" -eq 'Visible' -and
+    -not (Get-Ancestors $gui.C.FirewallText -Visual).Contains($admin) -and -not (Get-Ancestors $admin -Visual).Contains($gui.C.FirewallText.Parent))
+if ($clash.Count) { "clash: $($clash -join ', ')" }
+$gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
 $gui.Servers = @(); $gui.Accounts = @(); $gui.Roles = $null; $gui.RolesServer = ''
 
 # The game folder: the Ring of Elysium folder and the DirectX 12 box (its XVersion folder).
