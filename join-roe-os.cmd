@@ -101,6 +101,10 @@ exit /b 1
 # %APPDATA%\roe-join\voice-backup\ and put back when the game exits, or at the next start after a
 # crash or a closed window.
 #
+# In-game chat: the 2022 client opens its chat input with Enter only when an empty file
+# FileDriven\_GM_CONTROL_ is in the game folder. join-roe-os.cmd creates it while the game runs and
+# removes it afterwards (one that was there before stays).
+#
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
 # and looks for files a clean install does not have (proxy DLLs such as dinput8.dll, data_exp.vfs).
@@ -1718,21 +1722,78 @@ function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Ent
     return $link
 }
 
-# Our voice DLL in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
-# to the server. Returns Process and VoiceOn: when true, Restore-Voice once the game exits.
+# --- In-game chat ----------------------------------------------------------------------------
+# The 2022 client opens its chat input with Enter only when an empty file FileDriven\_GM_CONTROL_ is
+# in the game folder (it looks once, at start). A clean install has none, so players could not chat.
+# join-roe-os.cmd puts one there while the game runs and removes it when the game exits, but only one
+# it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
+# folders with ours, so one left by a crash or a closed window is removed at the next start.
+$chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
+function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
+function Get-ChatMarkerRecord([string]$Client) { return Join-Path $chatMarkers ((Get-FirewallGroup $Client) + '.txt') }
+# Puts the marker into Client. True when it is ours (made now, or ours left by a crash), so
+# Remove-ChatMarker takes it out after the game.
+function Add-ChatMarker([string]$Client) {
+    $marker = Get-ChatMarker $Client
+    $record = Get-ChatMarkerRecord $Client
+    if (Test-Path -LiteralPath $marker) { return [bool](Test-Path -LiteralPath $record -PathType Leaf) }
+    # The record first, so a crash right after leaves no marker it does not know.
+    try { [void](New-Item -ItemType Directory -Force -Path $chatMarkers); [IO.File]::WriteAllText($record, $Client) } catch { }
+    try {
+        [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker))
+        $stream = [IO.File]::Open($marker, [IO.FileMode]::CreateNew)
+        $stream.Dispose()
+        return $true
+    } catch {
+        Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        Write-Host "In-game chat: could not create $marker ($($_.Exception.Message)); the game starts, but Enter does not open the chat." -ForegroundColor Yellow
+        return $false
+    }
+}
+# Removes our marker from Client (Ours: Add-ChatMarker said so, else by the record). False when it could not.
+function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [bool]$Ours = $false) {
+    $record = Get-ChatMarkerRecord $Client
+    if (-not $Ours -and -not (Test-Path -LiteralPath $record -PathType Leaf)) { return $true }
+    $deadline = (Get-Date).AddSeconds($Wait)
+    while (Test-GameRunning $Client) {
+        if ((Get-Date) -ge $deadline) { return $false }  # the game still runs: removed at the next start
+        Start-Sleep -Seconds 1
+    }
+    $marker = Get-ChatMarker $Client
+    try { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } } catch {
+        Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
+        return $false
+    }
+    Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    return $true
+}
+# At every start: ours removed wherever a crash or a closed window left it.
+function Remove-AllChatMarkers {
+    foreach ($file in @(Get-ChildItem -LiteralPath $chatMarkers -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
+        $client = ''
+        try { $client = [IO.File]::ReadAllText($file.FullName).Trim() } catch { }
+        if ($client) { Remove-ChatMarker $client | Out-Null }
+    }
+}
+
+# Our voice DLL and the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
+# to the server. Returns Process, VoiceOn (true: Restore-Voice once the game exits) and ChatOn
+# (true: Remove-ChatMarker then).
 function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick) {
     Write-Host ''
     Write-Host 'Starting the game.'
     $voiceOn = $false
     if ($VoicePick -and $VoicePick.Hash) { $voiceOn = Install-Voice $Client $VoicePick.Dll $VoicePick.Hash }
+    $chatOn = Add-ChatMarker $Client
     try {
         $gameArgs = @('-language=en', '-garena', "-uid=$Uid", "-server=${Ip}:$lobbyPort")
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
     } catch {
         if ($voiceOn) { Restore-Voice $Client 15 | Out-Null }
+        if ($chatOn) { Remove-ChatMarker $Client 15 $true | Out-Null }
         throw
     }
-    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn }
+    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn; ChatOn = $chatOn }
 }
 
 # === The window ===============================================================================
@@ -1918,6 +1979,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
         }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
     }
     return $login.Name
 }
@@ -3947,6 +4009,7 @@ function Start-Gui([string]$Code) {
     $statsTimer.Start()
     # Our voice DLL left by a crash or a closed window: the original back first.
     Start-Work 'Restore-AllVoice' @{} $null
+    Start-Work 'Remove-AllChatMarkers' @{} $null
     Request-ServerInfo
     [void]$window.ShowDialog()
     $timer.Stop()
@@ -3999,7 +4062,7 @@ try {
     $arguments = Read-Arguments $argText
     # Ours left by a crash or a closed window: the original back first. Not for "admin", which
     # runs next to a game this script started (its join puts the DLL back when the game exits).
-    if ($arguments.Command -ne 'admin') { Restore-AllVoice }
+    if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }
     $command = $arguments.Command
     $givenName = $arguments.Name
     $givenServer = $arguments.Server
@@ -4178,6 +4241,7 @@ try {
         if ($width) { Write-Host '' }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
     }
     exit 0
 } catch {

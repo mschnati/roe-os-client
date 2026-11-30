@@ -69,6 +69,12 @@ play: the game's original file is saved and put back when the game closes.
 
 **Don't** copy the DLL into the game folder yourself. Else you lose your original file.
 
+## :speech_balloon: In-game chat
+
+Press **Enter** in the game to chat. The game opens its chat only when an empty file
+`FileDriven\_GM_CONTROL_` is in the game folder, so the launcher puts it there while you play and
+removes it when the game closes.
+
 ## :shield: Firewall
 
 The script adds Windows Firewall rules so the game can only talk to the servers you joined and
@@ -103,5 +109,5 @@ opened.
 - **The server:** [ring-of-elysium-open-source](https://github.com/mschnati/ring-of-elysium-open-source)
 
 An unofficial fan project. It contains no game files and changes nothing in your game folder
-except the voice DLL while you play. License: GPL-3.0 ([LICENSE](LICENSE)); the voice DLL
+except the voice DLL and the chat file while you play. License: GPL-3.0 ([LICENSE](LICENSE)); the voice DLL
 contains Opus (BSD, [third_party/LICENSE.opus](third_party/LICENSE.opus)).

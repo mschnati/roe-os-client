@@ -7,6 +7,12 @@ CHANGELOG.md.
 
 ## Unreleased
 
+- In-game chat opens with Enter: the launcher creates the file the game checks for at start
+  (`FileDriven\_GM_CONTROL_` in the game folder, empty). Without it the 2022 client never opens
+  its chat input. The file is there only while the game runs and removed when it exits; after a
+  crash or a closed window the next start removes it. One that was there before (from another
+  launcher) stays. If the game folder is read-only, the launcher says so and starts the game
+  without chat. The same in with-steam/join-roe-os.cmd and join-roe-os.py.
 - **Open the custom room editor** (and **Open admin page** for GMs and admins) is no longer hidden
   under **Advanced**: it sits right of the **Advanced settings** header, shown only for accounts
   with those rights. Its help text is now the button's tooltip. The same in with-steam/join-roe-os.cmd.

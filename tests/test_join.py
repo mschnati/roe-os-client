@@ -220,7 +220,8 @@ class Voice(VoiceFolders):
         compat = Path(self.tmp.name) / 'pfx'
         (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
         options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
-        code = join.play(str(self.xversion), [], options, dll=self.source / 'GCloudVoice.dll', backups=self.backups)
+        code = join.play(str(self.xversion), [], options, dll=self.source / 'GCloudVoice.dll', backups=self.backups,
+                         markers=Path(self.tmp.name) / 'markers')
         self.assertEqual(code, 0)
         self.assertEqual(log.read_bytes(), self.OURS)
         self.assertEqual(self.dll(self.xversion), self.ORIGINAL + b'XVersion')
@@ -304,6 +305,109 @@ class Voice(VoiceFolders):
         self.assertEqual(self.dll(self.game), self.OURS)
         join.voice_restore_all(self.backups, self.not_running)   # ours stays: the game needs a DLL
         self.assertEqual(self.dll(self.game), self.OURS)
+
+
+class ChatMarker(unittest.TestCase):
+    """FileDriven/_GM_CONTROL_ (the client's chat gate) while the game runs: made and removed, one there
+    before kept, a crash, a running game, a folder it cannot write."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.game = base / 'common/Ring of Elysium'
+        touch(self.game / 'Europa_Client.exe', 'not the game')
+        (self.game / 'FileDriven').mkdir()
+        self.marker = self.game / 'FileDriven/_GM_CONTROL_'
+        self.markers = base / 'config/roe-join/chat-marker'
+        self.not_running = lambda client: False
+        self.quiet = contextlib.redirect_stdout(io.StringIO())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_create_and_remove(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual(self.marker.stat().st_size, 0)
+        self.assertTrue(join.chat_marker_remove(str(self.game), self.markers, self.not_running, ours=True))
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+        self.assertTrue((self.game / 'FileDriven').is_dir())   # the game's folder stays
+
+    def test_folder_missing(self):
+        (self.game / 'FileDriven').rmdir()
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue(self.marker.is_file())
+
+    def test_folder_of_another_case(self):
+        (self.game / 'FileDriven').rmdir()
+        (self.game / 'filedriven').mkdir()
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue((self.game / 'filedriven/_GM_CONTROL_').is_file())
+        self.assertFalse((self.game / 'FileDriven').exists())
+
+    def test_one_there_before_stays(self):
+        self.marker.write_text('')
+        self.assertFalse(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(self.markers.exists())
+
+    def test_after_a_crash(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        # The next start: ours again (not taken for one there before), and removed at start.
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+
+    def test_kept_while_running(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, lambda client: True)
+        self.assertTrue(self.marker.is_file())
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes anywhere')
+    def test_read_only_folder(self):
+        (self.game / 'FileDriven').chmod(0o555)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertFalse(join.chat_marker_add(str(self.game), self.markers))
+            self.assertIn('In-game chat: could not create', out.getvalue())
+            self.assertFalse(self.marker.exists())
+            self.assertEqual(list(self.markers.iterdir()), [])
+        finally:
+            (self.game / 'FileDriven').chmod(0o755)
+
+    def test_play(self):
+        # A stand-in Proton logs whether the game sees the marker; after it exits the marker is gone.
+        log = Path(self.tmp.name) / 'log'
+        fake = touch(Path(self.tmp.name) / 'FakeProton/proton', f'#!/bin/sh\ntest -f FileDriven/_GM_CONTROL_ && echo yes > "{log}"\n')
+        fake.chmod(0o755)
+        compat = Path(self.tmp.name) / 'pfx'
+        (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertFalse(self.marker.exists())
+        # One there before: the game sees it, and it stays.
+        self.marker.write_text('')
+        log.unlink()
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertTrue(self.marker.is_file())
+
+    def test_dry_run_writes_nothing(self):
+        options = argparse.Namespace(proton=None, compat=None, dry_run=True)
+        out = io.StringIO()
+        with unittest.mock.patch.object(join, 'start_game', return_value=0), contextlib.redirect_stdout(out):
+            join.play(str(self.game), [], options, markers=self.markers)
+        self.assertIn('Would create', out.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.markers.exists())
 
 
 class Answers:
@@ -1041,6 +1145,33 @@ class JoinCmdVoice(unittest.TestCase):
                 (base / folder).mkdir(parents=True)
                 (base / folder / 'GCloudVoice.dll').write_bytes(data)
         run_powershell(self, 'join_cmd_voice.ps1', prepare, 32)
+
+
+@unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
+class JoinCmdChat(unittest.TestCase):
+    """Both join-roe-os.cmd copies make and remove FileDriven\\_GM_CONTROL_ like join-roe-os.py (through powershell.exe)."""
+    def prepare(self, base):
+        touch(base / 'game/Europa_Client.exe', 'not the game')
+        (base / 'game/FileDriven').mkdir()
+
+    def test_functions(self):
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13)
+
+    def test_functions_steam(self):
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13, WITH_STEAM)
+
+
+class JoinCmdChatPaths(unittest.TestCase):
+    """The console and the window both remove the marker after the game and at start (both copies)."""
+    def test_paths(self):
+        for path in (JOIN.parent / 'join-roe-os.cmd', WITH_STEAM):
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }'), 2)
+                self.assertIn("Start-Work 'Remove-AllChatMarkers' @{} $null", text)
+                self.assertIn("if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }", text)
+                self.assertIn('$chatOn = Add-ChatMarker $Client', text)
+                self.assertNotIn('\u2014', text)
 
 
 def fake_install(base):

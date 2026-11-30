@@ -64,6 +64,10 @@
 # to start anyway. The hashes are kept by size and write time in ~/.config/roe-join/file-check.json,
 # so only the first start hashes the files. --skip-file-check leaves the check out.
 #
+# In-game chat: the 2022 client opens its chat input with Enter only when an empty file
+# FileDriven/_GM_CONTROL_ is in the game folder. join-roe-os.py creates it while the game runs and
+# removes it afterwards (one that was there before stays).
+#
 # Nothing else in the game folder is changed. Needs Python 3.8 or newer, nothing else.
 import os
 import sys
@@ -734,19 +738,115 @@ def voice_install(client, backups, dll, expected=None, running=game_running):
     return True
 
 
-def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running):
-    """start_game with our voice DLL (dll) in place while the game runs."""
+# --- In-game chat -------------------------------------------------------------------------------
+# The 2022 client opens its chat input with Enter only when an empty file FileDriven/_GM_CONTROL_ is in
+# the game folder (it looks once, at start). A clean install has none, so players could not chat.
+# join-roe-os.py puts one there while the game runs and removes it when the game exits, but only one it
+# made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
+# with ours, so one left by a crash or a closed terminal is removed at the next start.
+CHAT_MARKER = '_GM_CONTROL_'
+
+
+def chat_markers():
+    return CONFIG / 'roe-join' / 'chat-marker'
+
+
+def chat_marker_record(markers, client):
+    return Path(markers) / (hashlib.sha256(str(client).encode()).hexdigest()[:12] + '.txt')
+
+
+def child(folder, name):
+    """folder/name, by an existing entry of any case (wine sees the names without case)."""
+    try:
+        for path in Path(folder).iterdir():
+            if path.name.lower() == name.lower():
+                return path
+    except OSError:
+        pass
+    return Path(folder) / name
+
+
+def chat_marker(client):
+    return child(child(client, 'FileDriven'), CHAT_MARKER)
+
+
+def chat_marker_add(client, markers):
+    """Puts the marker into client. True when it is ours (made now, or ours left by a crash), so
+    chat_marker_remove takes it out after the game."""
+    marker = chat_marker(client)
+    record = chat_marker_record(markers, client)
+    if marker.exists():
+        return record.is_file()
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(str(client), encoding='utf-8')   # first, so a crash right after leaves no marker unknown
+    except OSError:
+        pass
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch(exist_ok=False)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            record.unlink()
+        print(f'In-game chat: could not create {marker} ({error}); the game starts, but Enter does not open the chat.')
+        return False
+    return True
+
+
+def chat_marker_remove(client, markers, running=game_running, wait=0, ours=False):
+    """Removes our marker from client (ours: chat_marker_add said so, else by the record). False when
+    it could not."""
+    record = chat_marker_record(markers, client)
+    if not ours and not record.is_file():
+        return True
+    deadline = time.monotonic() + wait
+    while running(client):
+        if time.monotonic() >= deadline:
+            return False   # the game still runs: removed at the next start
+        time.sleep(1)
+    try:
+        chat_marker(client).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        print(f'In-game chat: could not remove {chat_marker(client)} ({error}); the next start tries again.')
+        return False
+    with contextlib.suppress(OSError):
+        record.unlink()
+    return True
+
+
+def chat_marker_remove_all(markers, running=game_running):
+    """At every start: ours removed wherever a crash or a closed terminal left it."""
+    for path in sorted(Path(markers).glob('*.txt')):
+        try:
+            client = path.read_text(encoding='utf-8').strip()
+        except OSError:
+            continue
+        if client:
+            chat_marker_remove(client, markers, running)
+
+
+def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running, markers=None):
+    """start_game with our voice DLL (dll) and the chat marker in place while the game runs."""
     backups = backups or voice_backups()
-    installed = False
+    markers = markers or chat_markers()
+    installed = marked = False
     if dll and options.dry_run:
         print(f'Would put our {VOICE_FILE} ({dll}) into {client} (the original kept in {Path(client) / VOICE_BACKUP})')
     elif dll:
         installed = voice_install(client, backups, dll, expected, running)
+    if options.dry_run:
+        print(f'Would create {chat_marker(client)} (the in-game chat) unless it is there')
+    else:
+        marked = chat_marker_add(client, markers)
     try:
         return start_game(client, arguments, options, watch)
     finally:
         if installed:
             voice_restore(client, backups, running, wait=15)
+        if marked:
+            chat_marker_remove(client, markers, running, wait=15, ours=True)
 
 
 # --- Questions and the account service ---------------------------------------------------------
@@ -2085,6 +2185,7 @@ def main(argv=None):
     print()
     if not options.dry_run:
         voice_restore_all(voice_backups())   # ours left by a crash: the original back first
+        chat_marker_remove_all(chat_markers())
     problems = []
 
     # 1. The game.
