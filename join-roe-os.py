@@ -1332,8 +1332,36 @@ def domain_host(host):
         return bool(re.fullmatch(r'[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+', host or ''))
 
 
-def admin_link(reply, host):
-    """(the admin page's one-time login link, None) from the answer to WEB, or (None, why there is none)."""
+ADMIN_LANGUAGES = ('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')
+
+
+def admin_language(code):
+    """The admin page's language for a language code or locale ("pt_BR.UTF-8", "de-DE"): one of
+    ADMIN_LANGUAGES, else en."""
+    code = (code or '').strip().lower()[:2]
+    return code if code in ADMIN_LANGUAGES else 'en'
+
+
+def system_language(environ=None):
+    """The admin page's language from the system's locale (LC_ALL, LC_MESSAGES, LANG, the first of
+    LANGUAGE, then Python's locale), mapped by admin_language."""
+    environ = os.environ if environ is None else environ
+    for name in ('LC_ALL', 'LC_MESSAGES', 'LANG', 'LANGUAGE'):
+        value = (environ.get(name) or '').split(':')[0]
+        if value and value not in ('C', 'POSIX') and not value.startswith('C.'):
+            return admin_language(value)
+        if value:
+            break
+    if environ is os.environ:
+        import locale
+        with contextlib.suppress(Exception):
+            return admin_language(locale.getlocale()[0])
+    return 'en'
+
+
+def admin_link(reply, host, lang='en'):
+    """(the admin page's one-time login link in the language lang, None) from the answer to WEB, or
+    (None, why there is none)."""
     problems = {'DENIED': 'This account has no GM rights on this server.', 'NONE': 'This server has no admin page.',
                 'INVALID': 'This server has no admin page.', 'LIMIT': 'Too many attempts from this address. Try again in a minute.',
                 'BANNED': 'This account or your address is banned on this server.'}
@@ -1352,17 +1380,18 @@ def admin_link(reply, host):
         if len(base) > 200 or not re.fullmatch(r'https?://[!-~]+', base):
             return None, 'The server names no valid admin page address.'
         base = base.rstrip('/')
-    return f'{base}/login?ticket={ticket}', None
+    return f'{base}/login?ticket={ticket}&lang={admin_language(lang)}', None
 
 
-def admin_page(request, entry, host):
-    """(login link, problem, role) for a saved account (its role first: a player's account asks for no ticket)."""
+def admin_page(request, entry, host, lang='en'):
+    """(login link, problem, role) for a saved account (its role first: a player's account asks for no
+    ticket); the page in the language lang."""
     if not entry or not entry.get('token'):
         return None, 'Choose a saved account of this server (one with a key).', ''
     role = account_role(request(f'ROLE {entry["token"]}'))
     if role == 'player':
         return None, 'This account has no GM rights on this server.', role
-    return *admin_link(request(f'WEB {entry["token"]}'), host), role
+    return *admin_link(request(f'WEB {entry["token"]}'), host, lang), role
 
 
 MAX_ADDRESSES = 64
@@ -1657,7 +1686,7 @@ def admin_command(options, settings, opener=None):
     if not entry:
         raise Failure(f'No saved account named {options.name} for this server.' if options.name else
                       'Choose a saved account: the admin page is for existing GM accounts.')
-    url, problem, role = admin_page(lambda line: account(ip, 8002, folder, line), entry, host)
+    url, problem, role = admin_page(lambda line: account(ip, 8002, folder, line), entry, host, system_language())
     if problem:
         raise Failure(problem)
     print(f'Opening the {admin_page_name(role)} for {entry["name"]} in your browser (the link works once, for one minute).')

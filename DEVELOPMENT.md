@@ -70,7 +70,10 @@ server's admin page in the default browser. The script asks the account service 
 account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor` or `OK player`; the window asks it
 for every saved account when the server is selected and shows the button only for a GM, an admin or
 an editor) and then for a one-time web ticket (`WEB <key>`: `OK <ticket> <url>`, 60 s, single use,
-not for players). An editor is a player who may change their own custom rooms (the server's
+not for players) and opens `<page>/login?ticket=<ticket>&lang=<code>`, the code one of en, da,
+de, fr, es, ru, pt: the window's language, for `join-roe-os.cmd admin` the window's saved choice
+(`ui-language.txt`) else Windows' UI language, for join-roe-os.py the locale (`LC_ALL`,
+`LC_MESSAGES`, `LANG`, `LANGUAGE`), else en. An editor is a player who may change their own custom rooms (the server's
 permission `custom.own`, or `roe_server set custom-editor everyone`): the window shows **Open the
 custom room editor** with its own help text, the console says "custom room editor", and the page
 shows only **My custom rooms**. The page is

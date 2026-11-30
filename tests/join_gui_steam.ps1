@@ -88,7 +88,7 @@ Set-GuiLanguage 'en'
 Set-GuiLanguage 'ru'
 $ru = $table.Items[1].Online -ceq [regex]::Unescape('\u041e\u0444\u043b\u0430\u0439\u043d') -and $gui.C.VoiceLabel.Text -ceq [regex]::Unescape('\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0439 \u0447\u0430\u0442')
 Set-GuiLanguage 'pt'
-Check 'language: Russian and Portuguese' ($ru -and $table.Items[1].Online -ceq 'Offline' -and $gui.C.VoiceLabel.Text -ceq 'Chat de voz' -and
+Check 'language: Russian and Portuguese' ($ru -and $gui.Language -ceq 'pt' -and $table.Items[1].Online -ceq 'Offline' -and $gui.C.VoiceLabel.Text -ceq 'Chat de voz' -and
     $gui.Languages.ru.Native -ceq [regex]::Unescape('\u0420\u0443\u0441\u0441\u043a\u0438\u0439') -and $gui.Languages.pt.Native -ceq "Portugu$([char]0xEA)s")
 Set-GuiLanguage 'en'
 # Themes: each has a readable color for every role and parses; picking one recolors the open window,
@@ -407,7 +407,9 @@ Check 'stats job' ($r.Server -eq '127.0.0.5' -and $r.Regions -ceq 'EU (normal): 
 function Start-Process { param([Parameter(Position = 0)]$FilePath) $global:Opened = "$FilePath" }
 $global:Replies["WEB $t1"] = "OK $('c' * 64) https%3A%2F%2Fadmin.example.org"
 $url = Invoke-AdminJob '127.0.0.5' $t1
-Check 'admin job' ($url -eq "https://admin.example.org/login?ticket=$('c' * 64)" -and $global:Opened -eq $url)
+Check 'admin job' ($url -eq "https://admin.example.org/login?ticket=$('c' * 64)&lang=en" -and $global:Opened -eq $url)
+$url = Invoke-AdminJob '127.0.0.5' $t1 'pt'
+Check 'admin job: language' ($url -eq "https://admin.example.org/login?ticket=$('c' * 64)&lang=pt" -and $global:Opened -eq $url)
 $global:Replies["ROLE $t1"] = 'OK player'
 $stop = ''
 try { Invoke-AdminJob '127.0.0.5' $t1 | Out-Null } catch { $stop = $_.Exception.Message }

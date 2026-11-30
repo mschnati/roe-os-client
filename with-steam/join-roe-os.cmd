@@ -1704,8 +1704,23 @@ function Test-DomainHost([string]$HostName) {
     if ([Net.IPAddress]::TryParse($HostName, [ref]$address)) { return $false }
     return $HostName -match '^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$'
 }
-# The admin page's one-time login link from the answer to WEB (Url), or why there is none (Problem).
-function Get-AdminLink([string]$Reply, [string]$HostName) {
+# The admin page's language for a language code or culture name ('pt-BR'): one of the window's
+# languages (en, da, de, fr, es, ru, pt), else en.
+function Get-AdminLanguage([string]$Code) {
+    $code = "$Code".Trim().ToLowerInvariant()
+    if ($code.Length -gt 2) { $code = $code.Substring(0, 2) }
+    if ($code -in @('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')) { return $code }
+    return 'en'
+}
+# The launcher's language for the console: the window's choice (ui-language.txt), else Windows' UI language.
+function Get-LauncherLanguage {
+    $file = Join-Path $joinRoot 'ui-language.txt'
+    try { if (Test-Path -LiteralPath $file -PathType Leaf) { return Get-AdminLanguage ([IO.File]::ReadAllText($file)) } } catch { }
+    return Get-AdminLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
+}
+# The admin page's one-time login link from the answer to WEB (Url), in the language Language,
+# or why there is none (Problem).
+function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'en') {
     $result = [pscustomobject]@{ Url = ''; Problem = '' }
     if ($Reply -ceq 'DENIED') { $result.Problem = 'This account has no GM rights on this server.'; return $result }
     if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no admin page.'; return $result }
@@ -1725,7 +1740,7 @@ function Get-AdminLink([string]$Reply, [string]$HostName) {
         if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid admin page address.'; return $result }
         $base = $base.TrimEnd('/')
     }
-    $result.Url = "$base/login?ticket=$ticket"
+    $result.Url = "$base/login?ticket=$ticket&lang=$(Get-AdminLanguage $Language)"
     return $result
 }
 # What the admin page is for an account's role: the custom room editor for an editor.
@@ -1734,14 +1749,14 @@ function Get-AdminPageName([string]$Role) {
     return 'admin page'
 }
 # Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket. Role: the account's role.
-function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry) {
+# a player's account never asks for a ticket. Role: the account's role. Language: the page's.
+function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry, [string]$Language = 'en') {
     if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
     $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
     if ($role -eq 'player') {
         return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
     }
-    $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName
+    $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName $Language
     $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
     return $link
 }
@@ -2343,11 +2358,11 @@ function Invoke-StatsJob([string]$Server) {
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
 # Open the admin page (or the custom room editor), right of Advanced: the login link of the account (Token) in the browser.
-function Invoke-AdminJob([string]$Server, [string]$Token) {
+function Invoke-AdminJob([string]$Server, [string]$Token, [string]$Language = 'en') {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
     $folder = Get-AccountFolder $Server
-    $link = Request-AdminLink $ip $folder $hostName ([pscustomobject]@{ token = $Token })
+    $link = Request-AdminLink $ip $folder $hostName ([pscustomobject]@{ token = $Token }) $Language
     if ($link.Problem) { throw $link.Problem }
     Start-Process $link.Url
     return $link.Url
@@ -3167,6 +3182,7 @@ function Set-GuiNote($Control, [string]$Key, [string]$Level = 'info', [object[]]
 }
 function Set-GuiLanguage([string]$Code) {
     $gui.Strings = $gui.Languages.$Code
+    $gui.Language = $Code
     Set-GuiTextResources $gui.Window
 
     $account = $gui.C.AccountBox
@@ -4235,7 +4251,7 @@ function Open-GuiAdmin {
     $role = if ($gui.Roles -and $gui.RolesServer -eq $server) { $gui.Roles[$entry.token] } else { '' }
     $gui.AdminPage = Get-AdminPageName $role
     Add-Line "Opening the $($gui.AdminPage) for $($entry.name) ..."
-    Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)" } {
+    Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)"; Language = "$($gui.Language)" } {
         param($done)
         if ($done.Ok) { Add-Line "The $($gui.AdminPage) is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the $($gui.AdminPage): $($done.Message)" 'error' }
     }
@@ -4909,7 +4925,7 @@ try {
         if (-not $keyed.Count) { throw 'No saved account of this server. Join it once with your GM account first.' }
         $entry = Select-Account $keyed $givenName
         if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
-        $link = Request-AdminLink $serverIp $folder $hostName $entry
+        $link = Request-AdminLink $serverIp $folder $hostName $entry (Get-LauncherLanguage)
         if ($link.Problem) { throw $link.Problem }
         Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url

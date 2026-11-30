@@ -7,6 +7,11 @@ CHANGELOG.md.
 
 ## Unreleased
 
+- The admin page and the custom room editor open in the launcher's language: the login link names
+  it (`&lang=` with en, da, de, fr, es, ru or pt). The window uses the language picked in its
+  language box, `join-roe-os.cmd admin` the window's saved choice or else Windows' language,
+  `python3 join-roe-os.py --admin` the system's language (`LC_ALL`, `LC_MESSAGES`, `LANG`,
+  `LANGUAGE`); any other language opens in English. The same in with-steam/join-roe-os.cmd.
 - In-game chat opens with Enter: the launcher creates the file the game checks for at start
   (`FileDriven\_GM_CONTROL_` in the game folder, empty). Without it the 2022 client never opens
   its chat input. The file is there only while the game runs and removed when it exits; after a

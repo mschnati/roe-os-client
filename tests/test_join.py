@@ -584,27 +584,42 @@ class AdminPage(unittest.TestCase):
                          ['custom room editor', 'admin page', 'admin page', 'admin page'])
         self.assertTrue(join.domain_host('roe-os.de') and join.domain_host('play.example.org'))
         self.assertFalse(join.domain_host('203.0.113.5') or join.domain_host('::1') or join.domain_host('localhost') or join.domain_host('a b.de'))
-        self.assertEqual(join.admin_link(f'OK {T1} -', 'Roe-OS.de'), (f'https://admin.roe-os.de/login?ticket={T1}', None))
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'Roe-OS.de'), (f'https://admin.roe-os.de/login?ticket={T1}&lang=en', None))
         self.assertEqual(join.admin_link(f'OK {T1} https%3A%2F%2Fpanel.example.org%2F', '203.0.113.5'),
-                         (f'https://panel.example.org/login?ticket={T1}', None))
+                         (f'https://panel.example.org/login?ticket={T1}&lang=en', None))
         self.assertIn('no admin page address', join.admin_link(f'OK {T1} -', '203.0.113.5')[1])
         self.assertEqual(join.admin_link('DENIED', 'x.de'), (None, 'This account has no GM rights on this server.'))
         for reply in ('NONE', 'INVALID', None):
             self.assertEqual(join.admin_link(reply, 'x.de'), (None, 'This server has no admin page.'))
         self.assertEqual(join.admin_link(f'OK {T1} javascript:alert(1)', 'x.de')[0], None)
 
+    def test_language(self):
+        # The link names the page's language: one of the seven the window speaks, else English.
+        self.assertEqual([join.admin_language(c) for c in ('en', 'da', 'de', 'fr', 'es', 'ru', 'pt', 'pt-BR', 'pt_BR.UTF-8', 'DE', 'de_AT', 'nb', 'zh-CN', '', None, 'C')],
+                         ['en', 'da', 'de', 'fr', 'es', 'ru', 'pt', 'pt', 'pt', 'de', 'de', 'en', 'en', 'en', 'en', 'en'])
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'x.de', 'ru_RU.UTF-8'), (f'https://admin.x.de/login?ticket={T1}&lang=ru', None))
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'x.de', 'ja'), (f'https://admin.x.de/login?ticket={T1}&lang=en', None))
+        cases = [({'LANG': 'de_DE.UTF-8'}, 'de'), ({'LC_ALL': 'fr_FR.UTF-8', 'LANG': 'de_DE.UTF-8'}, 'fr'),
+                 ({'LC_MESSAGES': 'pt_BR.UTF-8', 'LANG': 'en_US.UTF-8'}, 'pt'), ({'LANGUAGE': 'es:en'}, 'es'),
+                 ({'LANG': 'ja_JP.UTF-8'}, 'en'), ({'LANG': 'C.UTF-8'}, 'en'), ({'LC_ALL': '', 'LANG': 'da_DK.UTF-8'}, 'da'), ({}, 'en')]
+        for environ, expected in cases:
+            self.assertEqual(join.system_language(environ), expected, environ)
+        self.assertIn(join.system_language(), join.ADMIN_LANGUAGES)
+
     def test_player_asks_no_ticket(self):
         service = FakeService({f'ROLE {T1}': 'OK player'})
         self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (None, 'This account has no GM rights on this server.', 'player'))
         self.assertEqual(service.sent, [f'ROLE {T1}'])
         service = FakeService({f'ROLE {T1}': 'OK gm', f'WEB {T1}': f'OK {T2} -'})
-        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}', None, 'gm'))
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'gm'))
+        service = FakeService({f'ROLE {T1}': 'OK gm', f'WEB {T1}': f'OK {T2} -'})
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de', 'pt'), (f'https://admin.x.de/login?ticket={T2}&lang=pt', None, 'gm'))
         self.assertIn('saved account', join.admin_page(FakeService({}), {'name': 'Anna', 'token': ''}, 'x.de')[1])
 
     def test_editor_opens_custom_room_editor(self):
         # A custom room editor (custom.own) gets the same one-time link; --admin calls it the custom room editor.
         service = FakeService({f'ROLE {T1}': 'OK editor', f'WEB {T1}': f'OK {T2} -'})
-        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}', None, 'editor'))
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'editor'))
         self.assertEqual(service.sent, [f'ROLE {T1}', f'WEB {T1}'])
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -615,9 +630,10 @@ class AdminPage(unittest.TestCase):
         options = argparse.Namespace(server='x.de', name='Anna')
         out = io.StringIO()
         with unittest.mock.patch.object(join, 'CONFIG', Path(tmp.name)), unittest.mock.patch.object(join, 'account', lambda ip, port, folder, line: service(line)), \
-                unittest.mock.patch.object(join.socket, 'getaddrinfo', lambda *a: [(0, 0, 0, '', ('203.0.113.5', 0))]), contextlib.redirect_stdout(out):
+                unittest.mock.patch.object(join.socket, 'getaddrinfo', lambda *a: [(0, 0, 0, '', ('203.0.113.5', 0))]), \
+                unittest.mock.patch.object(join, 'system_language', lambda: 'de'), contextlib.redirect_stdout(out):
             self.assertEqual(join.admin_command(options, {'servers': ['x.de']}, opener=lambda url: opened.append(url) or True), 0)
-        self.assertEqual(opened, [f'https://admin.x.de/login?ticket={T2}'])
+        self.assertEqual(opened, [f'https://admin.x.de/login?ticket={T2}&lang=de'])
         self.assertIn('Opening the custom room editor for Anna', out.getvalue())
 
 
@@ -978,7 +994,7 @@ def run_powershell(test, harness, prepare, checks, code=None):
 class JoinCmdAccounts(unittest.TestCase):
     """join-roe-os.cmd's account menu, accounts.json and login against a fake service (through powershell.exe)."""
     def test_functions(self):
-        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 41)
+        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 45)
 
 
 @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
@@ -1337,7 +1353,7 @@ class JoinGui(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui.ps1', prepare, 63)
+        run_powershell(self, 'join_gui.ps1', prepare, 64)
 
 
 @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')
@@ -1666,7 +1682,7 @@ class WithSteam(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui_steam.ps1', prepare, 76, WITH_STEAM)
+        run_powershell(self, 'join_gui_steam.ps1', prepare, 77, WITH_STEAM)
 
     def test_same_server_part(self):
         """The Steam copy is the main script plus the Steam start: the same version line."""
