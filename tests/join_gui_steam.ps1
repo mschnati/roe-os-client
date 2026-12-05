@@ -229,7 +229,7 @@ $gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminButton.ToolTip)")
 $missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('CustomEditor', 'CustomEditorHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } } })
 Check 'admin button: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
     $editor[2] -ceq 'Change the mode, bots and bot strength of your own custom rooms in the browser.' -and $editorDe -ceq $gui.Languages.de.CustomEditor -and
-    $gm[0] -ceq 'Open admin page' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
+    $gm[0] -ceq 'Open the custom room editor' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
 # Right of the Advanced header, not inside Advanced: on its row, right-aligned, clear of its caption in every
 # language and role at the window's width; the opened part starts below it.
 function Get-Descendant($Element, [type]$Type) {

@@ -92,7 +92,7 @@ too: `python3 join-roe-os.py --steam-setup`.
 
 ## :gear: Server admins (GM accounts)
 
-If the server's host made your account a GM, the window shows **Open the admin page** for it,
+If the server's host made your account a GM, the window shows **Open the custom room editor** for it,
 right of **Advanced settings**: your browser opens the server's admin page (bots, matchmaking, status), logged in
 as that account. No password: the link works once, for one minute.
 
