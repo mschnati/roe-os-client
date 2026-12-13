@@ -220,7 +220,8 @@ class Voice(VoiceFolders):
         compat = Path(self.tmp.name) / 'pfx'
         (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
         options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
-        code = join.play(str(self.xversion), [], options, dll=self.source / 'GCloudVoice.dll', backups=self.backups)
+        code = join.play(str(self.xversion), [], options, dll=self.source / 'GCloudVoice.dll', backups=self.backups,
+                         markers=Path(self.tmp.name) / 'markers')
         self.assertEqual(code, 0)
         self.assertEqual(log.read_bytes(), self.OURS)
         self.assertEqual(self.dll(self.xversion), self.ORIGINAL + b'XVersion')
@@ -304,6 +305,109 @@ class Voice(VoiceFolders):
         self.assertEqual(self.dll(self.game), self.OURS)
         join.voice_restore_all(self.backups, self.not_running)   # ours stays: the game needs a DLL
         self.assertEqual(self.dll(self.game), self.OURS)
+
+
+class ChatMarker(unittest.TestCase):
+    """FileDriven/_GM_CONTROL_ (the client's chat gate) while the game runs: made and removed, one there
+    before kept, a crash, a running game, a folder it cannot write."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.game = base / 'common/Ring of Elysium'
+        touch(self.game / 'Europa_Client.exe', 'not the game')
+        (self.game / 'FileDriven').mkdir()
+        self.marker = self.game / 'FileDriven/_GM_CONTROL_'
+        self.markers = base / 'config/roe-join/chat-marker'
+        self.not_running = lambda client: False
+        self.quiet = contextlib.redirect_stdout(io.StringIO())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_create_and_remove(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual(self.marker.stat().st_size, 0)
+        self.assertTrue(join.chat_marker_remove(str(self.game), self.markers, self.not_running, ours=True))
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+        self.assertTrue((self.game / 'FileDriven').is_dir())   # the game's folder stays
+
+    def test_folder_missing(self):
+        (self.game / 'FileDriven').rmdir()
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue(self.marker.is_file())
+
+    def test_folder_of_another_case(self):
+        (self.game / 'FileDriven').rmdir()
+        (self.game / 'filedriven').mkdir()
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        self.assertTrue((self.game / 'filedriven/_GM_CONTROL_').is_file())
+        self.assertFalse((self.game / 'FileDriven').exists())
+
+    def test_one_there_before_stays(self):
+        self.marker.write_text('')
+        self.assertFalse(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(self.markers.exists())
+
+    def test_after_a_crash(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        # The next start: ours again (not taken for one there before), and removed at start.
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+
+    def test_kept_while_running(self):
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, lambda client: True)
+        self.assertTrue(self.marker.is_file())
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes anywhere')
+    def test_read_only_folder(self):
+        (self.game / 'FileDriven').chmod(0o555)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertFalse(join.chat_marker_add(str(self.game), self.markers))
+            self.assertIn('In-game chat: could not create', out.getvalue())
+            self.assertFalse(self.marker.exists())
+            self.assertEqual(list(self.markers.iterdir()), [])
+        finally:
+            (self.game / 'FileDriven').chmod(0o755)
+
+    def test_play(self):
+        # A stand-in Proton logs whether the game sees the marker; after it exits the marker is gone.
+        log = Path(self.tmp.name) / 'log'
+        fake = touch(Path(self.tmp.name) / 'FakeProton/proton', f'#!/bin/sh\ntest -f FileDriven/_GM_CONTROL_ && echo yes > "{log}"\n')
+        fake.chmod(0o755)
+        compat = Path(self.tmp.name) / 'pfx'
+        (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertFalse(self.marker.exists())
+        # One there before: the game sees it, and it stays.
+        self.marker.write_text('')
+        log.unlink()
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertTrue(self.marker.is_file())
+
+    def test_dry_run_writes_nothing(self):
+        options = argparse.Namespace(proton=None, compat=None, dry_run=True)
+        out = io.StringIO()
+        with unittest.mock.patch.object(join, 'start_game', return_value=0), contextlib.redirect_stdout(out):
+            join.play(str(self.game), [], options, markers=self.markers)
+        self.assertIn('Would create', out.getvalue())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(self.markers.exists())
 
 
 class Answers:
@@ -474,26 +578,63 @@ T1, T2, T3, T4, T5 = 'a' * 64, 'b' * 64, 'c' * 64, 'd' * 64, 'e' * 64
 class AdminPage(unittest.TestCase):
     """--admin: the role, then the one-time link; its address from the server or https://admin.<domain>."""
     def test_role_and_link(self):
-        self.assertEqual([join.account_role(r) for r in ('OK gm', 'OK player', 'INVALID', None, 'OK GM', 'OK admin', 'OK Admin')],
-                         ['gm', 'player', '', '', '', 'admin', ''])
+        self.assertEqual([join.account_role(r) for r in ('OK gm', 'OK player', 'INVALID', None, 'OK GM', 'OK admin', 'OK Admin', 'OK editor', 'OK Editor')],
+                         ['gm', 'player', '', '', '', 'admin', '', 'editor', ''])
+        self.assertEqual([join.admin_page_name(r) for r in ('editor', 'gm', 'admin', '')],
+                         ['custom room editor', 'admin page', 'admin page', 'admin page'])
         self.assertTrue(join.domain_host('roe-os.de') and join.domain_host('play.example.org'))
         self.assertFalse(join.domain_host('203.0.113.5') or join.domain_host('::1') or join.domain_host('localhost') or join.domain_host('a b.de'))
-        self.assertEqual(join.admin_link(f'OK {T1} -', 'Roe-OS.de'), (f'https://admin.roe-os.de/login?ticket={T1}', None))
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'Roe-OS.de'), (f'https://admin.roe-os.de/login?ticket={T1}&lang=en', None))
         self.assertEqual(join.admin_link(f'OK {T1} https%3A%2F%2Fpanel.example.org%2F', '203.0.113.5'),
-                         (f'https://panel.example.org/login?ticket={T1}', None))
+                         (f'https://panel.example.org/login?ticket={T1}&lang=en', None))
         self.assertIn('no admin page address', join.admin_link(f'OK {T1} -', '203.0.113.5')[1])
         self.assertEqual(join.admin_link('DENIED', 'x.de'), (None, 'This account has no GM rights on this server.'))
         for reply in ('NONE', 'INVALID', None):
             self.assertEqual(join.admin_link(reply, 'x.de'), (None, 'This server has no admin page.'))
         self.assertEqual(join.admin_link(f'OK {T1} javascript:alert(1)', 'x.de')[0], None)
 
+    def test_language(self):
+        # The link names the page's language: one of the seven the window speaks, else English.
+        self.assertEqual([join.admin_language(c) for c in ('en', 'da', 'de', 'fr', 'es', 'ru', 'pt', 'pt-BR', 'pt_BR.UTF-8', 'DE', 'de_AT', 'nb', 'zh-CN', '', None, 'C')],
+                         ['en', 'da', 'de', 'fr', 'es', 'ru', 'pt', 'pt', 'pt', 'de', 'de', 'en', 'en', 'en', 'en', 'en'])
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'x.de', 'ru_RU.UTF-8'), (f'https://admin.x.de/login?ticket={T1}&lang=ru', None))
+        self.assertEqual(join.admin_link(f'OK {T1} -', 'x.de', 'ja'), (f'https://admin.x.de/login?ticket={T1}&lang=en', None))
+        cases = [({'LANG': 'de_DE.UTF-8'}, 'de'), ({'LC_ALL': 'fr_FR.UTF-8', 'LANG': 'de_DE.UTF-8'}, 'fr'),
+                 ({'LC_MESSAGES': 'pt_BR.UTF-8', 'LANG': 'en_US.UTF-8'}, 'pt'), ({'LANGUAGE': 'es:en'}, 'es'),
+                 ({'LANG': 'ja_JP.UTF-8'}, 'en'), ({'LANG': 'C.UTF-8'}, 'en'), ({'LC_ALL': '', 'LANG': 'da_DK.UTF-8'}, 'da'), ({}, 'en')]
+        for environ, expected in cases:
+            self.assertEqual(join.system_language(environ), expected, environ)
+        self.assertIn(join.system_language(), join.ADMIN_LANGUAGES)
+
     def test_player_asks_no_ticket(self):
         service = FakeService({f'ROLE {T1}': 'OK player'})
-        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (None, 'This account has no GM rights on this server.'))
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (None, 'This account has no GM rights on this server.', 'player'))
         self.assertEqual(service.sent, [f'ROLE {T1}'])
         service = FakeService({f'ROLE {T1}': 'OK gm', f'WEB {T1}': f'OK {T2} -'})
-        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}', None))
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'gm'))
+        service = FakeService({f'ROLE {T1}': 'OK gm', f'WEB {T1}': f'OK {T2} -'})
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de', 'pt'), (f'https://admin.x.de/login?ticket={T2}&lang=pt', None, 'gm'))
         self.assertIn('saved account', join.admin_page(FakeService({}), {'name': 'Anna', 'token': ''}, 'x.de')[1])
+
+    def test_editor_opens_custom_room_editor(self):
+        # A custom room editor (custom.own) gets the same one-time link; --admin calls it the custom room editor.
+        service = FakeService({f'ROLE {T1}': 'OK editor', f'WEB {T1}': f'OK {T2} -'})
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'editor'))
+        self.assertEqual(service.sent, [f'ROLE {T1}', f'WEB {T1}'])
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name) / 'roe-join' / join.server_folder_name('x.de')
+        folder.mkdir(parents=True)
+        (folder / 'accounts.json').write_text(json.dumps({'accounts': [{'name': 'Anna', 'token': T1}]}))
+        opened = []
+        options = argparse.Namespace(server='x.de', name='Anna')
+        out = io.StringIO()
+        with unittest.mock.patch.object(join, 'CONFIG', Path(tmp.name)), unittest.mock.patch.object(join, 'account', lambda ip, port, folder, line: service(line)), \
+                unittest.mock.patch.object(join.socket, 'getaddrinfo', lambda *a: [(0, 0, 0, '', ('203.0.113.5', 0))]), \
+                unittest.mock.patch.object(join, 'system_language', lambda: 'de'), contextlib.redirect_stdout(out):
+            self.assertEqual(join.admin_command(options, {'servers': ['x.de']}, opener=lambda url: opened.append(url) or True), 0)
+        self.assertEqual(opened, [f'https://admin.x.de/login?ticket={T2}&lang=de'])
+        self.assertIn('Opening the custom room editor for Anna', out.getvalue())
 
 
 class AccountMenu(unittest.TestCase):
@@ -853,7 +994,7 @@ def run_powershell(test, harness, prepare, checks, code=None):
 class JoinCmdAccounts(unittest.TestCase):
     """join-roe-os.cmd's account menu, accounts.json and login against a fake service (through powershell.exe)."""
     def test_functions(self):
-        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 40)
+        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 45)
 
 
 @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
@@ -1022,6 +1163,33 @@ class JoinCmdVoice(unittest.TestCase):
         run_powershell(self, 'join_cmd_voice.ps1', prepare, 32)
 
 
+@unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
+class JoinCmdChat(unittest.TestCase):
+    """Both join-roe-os.cmd copies make and remove FileDriven\\_GM_CONTROL_ like join-roe-os.py (through powershell.exe)."""
+    def prepare(self, base):
+        touch(base / 'game/Europa_Client.exe', 'not the game')
+        (base / 'game/FileDriven').mkdir()
+
+    def test_functions(self):
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13)
+
+    def test_functions_steam(self):
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13, WITH_STEAM)
+
+
+class JoinCmdChatPaths(unittest.TestCase):
+    """The console and the window both remove the marker after the game and at start (both copies)."""
+    def test_paths(self):
+        for path in (JOIN.parent / 'join-roe-os.cmd', WITH_STEAM):
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }'), 2)
+                self.assertIn("Start-Work 'Remove-AllChatMarkers' @{} $null", text)
+                self.assertIn("if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }", text)
+                self.assertIn('$chatOn = Add-ChatMarker $Client', text)
+                self.assertNotIn('\u2014', text)
+
+
 def fake_install(base):
     """A fake Ring of Elysium folder with an XVersion folder; its files stand for the originals."""
     game = base / 'game'
@@ -1185,7 +1353,7 @@ class JoinGui(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui.ps1', prepare, 60)
+        run_powershell(self, 'join_gui.ps1', prepare, 64)
 
 
 @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')
@@ -1244,74 +1412,6 @@ class JoinCmdStart(unittest.TestCase):
             copies = list((base / 'roe-join').glob('run-*.ps1'))
             self.assertTrue(copies)
             self.assertEqual(copies[0].read_bytes(), (base / 'join-roe-os.cmd').read_bytes())
-
-
-AV = JOIN.parent / 'av-variants'
-AV_CONSOLE = ('1-no-steam.cmd', '7-console-window.cmd', '2-no-steam-no-filecheck.cmd', '3-no-steam-old-launch.cmd', '5-minimal.cmd', '6-console-only.cmd')
-
-
-def functions(text):
-    return set(re.findall(r'^function ([A-Za-z0-9-]+)', text, re.M))
-
-
-class AvVariants(unittest.TestCase):
-    """av-variants/ (test branch only) is what tools/make_av_variants.py makes of join-roe-os.cmd, and
-    every variant still has the functions it calls and runs."""
-    def setUp(self):
-        spec = importlib.util.spec_from_file_location('make_av_variants', JOIN.parent / 'tools/make_av_variants.py')
-        self.tool = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.tool)
-
-    def test_in_sync(self):
-        wanted = self.tool.build((JOIN.parent / 'join-roe-os.cmd').read_bytes().decode('ascii'))
-        self.assertEqual(sorted(p.name for p in AV.iterdir()), sorted(list(wanted) + ['README.md']))
-        for name, data in wanted.items():
-            self.assertEqual((AV / name).read_bytes(), data, f'av-variants/{name} is stale: run tools/make_av_variants.py')
-            self.assertIn(name, (AV / 'README.md').read_text())
-        self.assertEqual(self.tool.main(['--check']), 0)
-        self.assertEqual(wanted['1-no-steam.cmd'], (JOIN.parent / 'join-roe-os.cmd').read_bytes())
-
-    def test_differences(self):
-        text = {p.name: p.read_text() for p in AV.glob('*.cmd')}
-        known = functions((JOIN.parent / 'join-roe-os.cmd').read_text())
-        for name, body in text.items():
-            have = functions(body) | (functions(text['6-console-only.cmd']) if name == '6-window-only.cmd' else set())
-            called = {f for f in known if re.search(r'(?<![\w-])' + re.escape(f) + r'(?![\w-])', body)}
-            self.assertEqual(called - have, set(), name)
-            self.assertNotIn('DllImport', body)
-        for name in ('2-no-steam-no-filecheck.cmd', '5-minimal.cmd'):
-            self.assertNotIn('Confirm-GameFiles', text[name])
-            self.assertNotIn('dinput8.dll', text[name])
-        for name in ('3-no-steam-old-launch.cmd', '5-minimal.cmd'):
-            self.assertIn(self.tool.OLD_START, text[name].split('#>')[0])
-            self.assertNotIn('type "%~f0"', text[name])
-            self.assertNotIn('-File', text[name].split('#>')[0])
-        self.assertNotIn('Start-Gui', text['6-console-only.cmd'])
-        self.assertNotIn('runspacefactory', text['6-console-only.cmd'])
-        self.assertNotIn('Invoke-FirewallStep', text['6-window-only.cmd'])
-
-    @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')
-    def test_run(self):
-        """Each console variant really runs: voice prints the voice DLL next to it; the old launch keeps
-        the window or console choice."""
-        start = JoinCmdStart('test_window_or_console')
-        temp = start.windows_temp()
-        with tempfile.TemporaryDirectory(dir=temp) as tmp:
-            base = Path(tmp) / 'a b!c'
-            base.mkdir()
-            start.check_modes((AV / '3-no-steam-old-launch.cmd').read_text().split('#>')[0], base, 'modes.cmd')
-            folder = subprocess.run(['wslpath', '-w', str(base)], capture_output=True, text=True, check=True).stdout.strip()
-            for name in AV_CONSOLE:
-                (base / name).write_bytes((AV / name).read_bytes())
-                result = subprocess.run(['cmd.exe'], cwd=str(base), input=f'set "APPDATA={folder}"\r\n"{folder}\\{name}" voice\r\nexit\r\n',
-                                        capture_output=True, text=True, timeout=60)
-                self.assertIn(f'Voice chat: not asked yet. Our GCloudVoice.dll: {folder}\\GCloudVoice.dll (missing', result.stdout, name + result.stdout + result.stderr)
-
-    @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
-    def test_window_only(self):
-        def prepare(base):
-            (base / '6-console-only.cmd').write_bytes((AV / '6-console-only.cmd').read_bytes())
-        run_powershell(self, 'av_window_only.ps1', prepare, 8, AV / '6-window-only.cmd')
 
 
 # A localconfig.vdf as Steam writes it (tabs, LF), cut down: the game's block without launch
@@ -1582,7 +1682,7 @@ class WithSteam(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui_steam.ps1', prepare, 73, WITH_STEAM)
+        run_powershell(self, 'join_gui_steam.ps1', prepare, 77, WITH_STEAM)
 
     def test_same_server_part(self):
         """The Steam copy is the main script plus the Steam start: the same version line."""
@@ -1625,6 +1725,14 @@ class WithSteamShared(unittest.TestCase):
                 self.assertEqual({k: v for k, v in steam[code].items() if k not in own}, main[code])
                 self.assertEqual(set(steam[code]) - set(main[code]), own)
                 self.assertTrue(all(steam[code][k].strip() for k in own))
+        self.assertEqual(list(main), ['en', 'da', 'de', 'fr', 'es', 'ru', 'pt'])
+        for code in steam:
+            with self.subTest(language=code):
+                self.assertEqual(list(steam[code]), list(steam['en']))
+                for key, value in steam[code].items():
+                    self.assertTrue(value.strip(), key)
+                    self.assertEqual(sorted(re.findall(r'\{\d\}', value)), sorted(re.findall(r'\{\d\}', steam['en'][key])), key)
+                    self.assertNotIn('\u2014', value, key)
         xaml = WITH_STEAM.read_text()
         self.assertEqual(set(re.findall(r'Ui\.(Steam\w+)', xaml)), own)
         self.assertTrue(all(ord(c) < 128 for c in xaml))

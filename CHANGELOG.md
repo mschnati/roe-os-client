@@ -7,6 +7,28 @@ CHANGELOG.md.
 
 ## Unreleased
 
+- The admin page and the custom room editor open in the launcher's language: the login link names
+  it (`&lang=` with en, da, de, fr, es, ru or pt). The window uses the language picked in its
+  language box, `join-roe-os.cmd admin` the window's saved choice or else Windows' language,
+  `python3 join-roe-os.py --admin` the system's language (`LC_ALL`, `LC_MESSAGES`, `LANG`,
+  `LANGUAGE`); any other language opens in English. The same in with-steam/join-roe-os.cmd.
+- In-game chat opens with Enter: the launcher creates the file the game checks for at start
+  (`FileDriven\_GM_CONTROL_` in the game folder, empty). Without it the 2022 client never opens
+  its chat input. The file is there only while the game runs and removed when it exits; after a
+  crash or a closed window the next start removes it. One that was there before (from another
+  launcher) stays. If the game folder is read-only, the launcher says so and starts the game
+  without chat. The same in with-steam/join-roe-os.cmd and join-roe-os.py.
+- **Open the custom room editor** (and **Open admin page** for GMs and admins) is no longer hidden
+  under **Advanced**: it sits right of the **Advanced settings** header, shown only for accounts
+  with those rights. Its help text is now the button's tooltip. The same in with-steam/join-roe-os.cmd.
+- The window speaks Russian (Русский) and Brazilian Portuguese (Português) too: both in the
+  language box, every text translated, the Start through Steam section in with-steam/join-roe-os.cmd
+  as well. A Windows set to Russian or Portuguese opens in that language until you pick another.
+- Custom room editor: for an account the server lets edit its own custom rooms (`ROLE` answers
+  `OK editor`), **Advanced** shows **Open the custom room editor**. The browser opens the admin
+  page logged in as that account, showing only **My custom rooms**: change the mode, bots and
+  bot strength of the rooms you opened. The texts are in every language. `join-roe-os.cmd admin` and
+  `python3 join-roe-os.py --admin` work for these accounts too. The same in with-steam/join-roe-os.cmd.
 - The window has color themes: **Theme** at the top right, next to the language. 35 to choose
   from, among them Catppuccin, Rosé Pine, Tokyo Night, Nord, Dracula, One Dark Pro, Monokai,
   Gruvbox, Solarized, GitHub and light ones; Elysium is the look so far. The window changes at

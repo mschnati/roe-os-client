@@ -31,8 +31,9 @@ exit /b 1
 # the selected one; the accounts on that server ("Create a new account" makes one); the game
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. Under "Advanced": the firewall rules (on, off, reset, show), the account backup
-# (export, import) and the log; for an account with GM rights on the selected server (ROLE) also
-# "Open the admin page" (for others it is not shown; the server checks the rights again).
+# (export, import) and the log. Right of the "Advanced" header, for an account with GM rights on
+# the selected server (ROLE): "Open the admin page", for an account that may edit its own custom
+# rooms: "Open the custom room editor" (for others it is not shown; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -83,6 +84,10 @@ exit /b 1
 # %APPDATA%\roe-join\voice-backup\ and put back when the game exits, or at the next start after a
 # crash or a closed window.
 #
+# In-game chat: the 2022 client opens its chat input with Enter only when an empty file
+# FileDriven\_GM_CONTROL_ is in the game folder. join-roe-os.cmd creates it while the game runs and
+# removes it afterwards (one that was there before stays).
+#
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
 # and looks for files a clean install does not have (proxy DLLs such as dinput8.dll, data_exp.vfs).
@@ -96,7 +101,8 @@ exit /b 1
 #
 # GM accounts: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin page in
 # the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
-# it is https://admin.<the server's domain>). Other accounts are told they have no GM rights.
+# it is https://admin.<the server's domain>); for a custom room editor account the same page shows only
+# its custom rooms. Other accounts are told they have no GM rights.
 #
 # Account backup: join-roe-os.cmd export [FILE] writes every server's accounts (their keys), certificate
 # pin and name into one file (default roe-join-accounts.json here); join-roe-os.cmd import FILE merges
@@ -1640,12 +1646,14 @@ function Connect-Account([string]$Ip, [string]$Folder, $Accounts, $Entry, [strin
     return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service }
 }
 # --- The admin page (GM accounts) ------------------------------------------------------------
-# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'player', or '' (an
-# unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
-# for gm and admin (an admin is a GM that may also change the server's technical settings).
+# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
+# (an unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
+# for gm and admin (an admin is a GM that may also change the server's technical settings) and
+# "Open the custom room editor" for editor (a player who may change their own custom rooms there).
 function Get-AccountRole([string]$Reply) {
     if ($Reply -ceq 'OK admin') { return 'admin' }
     if ($Reply -ceq 'OK gm') { return 'gm' }
+    if ($Reply -ceq 'OK editor') { return 'editor' }
     if ($Reply -ceq 'OK player') { return 'player' }
     return ''
 }
@@ -1655,8 +1663,23 @@ function Test-DomainHost([string]$HostName) {
     if ([Net.IPAddress]::TryParse($HostName, [ref]$address)) { return $false }
     return $HostName -match '^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$'
 }
-# The admin page's one-time login link from the answer to WEB (Url), or why there is none (Problem).
-function Get-AdminLink([string]$Reply, [string]$HostName) {
+# The admin page's language for a language code or culture name ('pt-BR'): one of the window's
+# languages (en, da, de, fr, es, ru, pt), else en.
+function Get-AdminLanguage([string]$Code) {
+    $code = "$Code".Trim().ToLowerInvariant()
+    if ($code.Length -gt 2) { $code = $code.Substring(0, 2) }
+    if ($code -in @('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')) { return $code }
+    return 'en'
+}
+# The launcher's language for the console: the window's choice (ui-language.txt), else Windows' UI language.
+function Get-LauncherLanguage {
+    $file = Join-Path $joinRoot 'ui-language.txt'
+    try { if (Test-Path -LiteralPath $file -PathType Leaf) { return Get-AdminLanguage ([IO.File]::ReadAllText($file)) } } catch { }
+    return Get-AdminLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
+}
+# The admin page's one-time login link from the answer to WEB (Url), in the language Language,
+# or why there is none (Problem).
+function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'en') {
     $result = [pscustomobject]@{ Url = ''; Problem = '' }
     if ($Reply -ceq 'DENIED') { $result.Problem = 'This account has no GM rights on this server.'; return $result }
     if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no admin page.'; return $result }
@@ -1676,34 +1699,99 @@ function Get-AdminLink([string]$Reply, [string]$HostName) {
         if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid admin page address.'; return $result }
         $base = $base.TrimEnd('/')
     }
-    $result.Url = "$base/login?ticket=$ticket"
+    $result.Url = "$base/login?ticket=$ticket&lang=$(Get-AdminLanguage $Language)"
     return $result
 }
+# What the admin page is for an account's role: the custom room editor for an editor.
+function Get-AdminPageName([string]$Role) {
+    if ($Role -eq 'editor') { return 'custom room editor' }
+    return 'admin page'
+}
 # Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket.
-function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry) {
-    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).' } }
-    if ((Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")) -eq 'player') {
-        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.' }
+# a player's account never asks for a ticket. Role: the account's role. Language: the page's.
+function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry, [string]$Language = 'en') {
+    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
+    $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
+    if ($role -eq 'player') {
+        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
     }
-    return Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName
+    $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName $Language
+    $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
+    return $link
 }
 
-# Our voice DLL in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
-# to the server. Returns Process and VoiceOn: when true, Restore-Voice once the game exits.
+# --- In-game chat ----------------------------------------------------------------------------
+# The 2022 client opens its chat input with Enter only when an empty file FileDriven\_GM_CONTROL_ is
+# in the game folder (it looks once, at start). A clean install has none, so players could not chat.
+# join-roe-os.cmd puts one there while the game runs and removes it when the game exits, but only one
+# it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
+# folders with ours, so one left by a crash or a closed window is removed at the next start.
+$chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
+function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
+function Get-ChatMarkerRecord([string]$Client) { return Join-Path $chatMarkers ((Get-FirewallGroup $Client) + '.txt') }
+# Puts the marker into Client. True when it is ours (made now, or ours left by a crash), so
+# Remove-ChatMarker takes it out after the game.
+function Add-ChatMarker([string]$Client) {
+    $marker = Get-ChatMarker $Client
+    $record = Get-ChatMarkerRecord $Client
+    if (Test-Path -LiteralPath $marker) { return [bool](Test-Path -LiteralPath $record -PathType Leaf) }
+    # The record first, so a crash right after leaves no marker it does not know.
+    try { [void](New-Item -ItemType Directory -Force -Path $chatMarkers); [IO.File]::WriteAllText($record, $Client) } catch { }
+    try {
+        [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker))
+        $stream = [IO.File]::Open($marker, [IO.FileMode]::CreateNew)
+        $stream.Dispose()
+        return $true
+    } catch {
+        Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        Write-Host "In-game chat: could not create $marker ($($_.Exception.Message)); the game starts, but Enter does not open the chat." -ForegroundColor Yellow
+        return $false
+    }
+}
+# Removes our marker from Client (Ours: Add-ChatMarker said so, else by the record). False when it could not.
+function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [bool]$Ours = $false) {
+    $record = Get-ChatMarkerRecord $Client
+    if (-not $Ours -and -not (Test-Path -LiteralPath $record -PathType Leaf)) { return $true }
+    $deadline = (Get-Date).AddSeconds($Wait)
+    while (Test-GameRunning $Client) {
+        if ((Get-Date) -ge $deadline) { return $false }  # the game still runs: removed at the next start
+        Start-Sleep -Seconds 1
+    }
+    $marker = Get-ChatMarker $Client
+    try { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } } catch {
+        Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
+        return $false
+    }
+    Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    return $true
+}
+# At every start: ours removed wherever a crash or a closed window left it.
+function Remove-AllChatMarkers {
+    foreach ($file in @(Get-ChildItem -LiteralPath $chatMarkers -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
+        $client = ''
+        try { $client = [IO.File]::ReadAllText($file.FullName).Trim() } catch { }
+        if ($client) { Remove-ChatMarker $client | Out-Null }
+    }
+}
+
+# Our voice DLL and the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
+# to the server. Returns Process, VoiceOn (true: Restore-Voice once the game exits) and ChatOn
+# (true: Remove-ChatMarker then).
 function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick) {
     Write-Host ''
     Write-Host 'Starting the game.'
     $voiceOn = $false
     if ($VoicePick -and $VoicePick.Hash) { $voiceOn = Install-Voice $Client $VoicePick.Dll $VoicePick.Hash }
+    $chatOn = Add-ChatMarker $Client
     try {
         $gameArgs = @('-language=en', '-garena', "-uid=$Uid", "-server=${Ip}:$lobbyPort")
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
     } catch {
         if ($voiceOn) { Restore-Voice $Client 15 | Out-Null }
+        if ($chatOn) { Remove-ChatMarker $Client 15 $true | Out-Null }
         throw
     }
-    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn }
+    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn; ChatOn = $chatOn }
 }
 
 # === Main part ================================================================================
@@ -1726,12 +1814,12 @@ try {
     $skipFileCheck = $argText -match '(^|\s)--skip-file-check(?=\s|$)'
     $argText = ($argText -replace '(^|\s)--skip-file-check(?=\s|$)', ' ').Trim()
     $usage = ('Usage: join-roe-os.cmd [--console] [--skip-file-check] [-Server <address>] [-Name <name>] | firewall [on|off|reset] | voice [on|off] | export [FILE] | import FILE' + "`n" +
-        'For GM accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page)' + "`n" +
+        'For GM and custom room editor accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page or custom room editor)' + "`n" +
         'The window: 6-window-only.cmd next to this file')
     $arguments = Read-Arguments $argText
     # Ours left by a crash or a closed window: the original back first. Not for "admin", which
     # runs next to a game this script started (its join puts the DLL back when the game exits).
-    if ($arguments.Command -ne 'admin') { Restore-AllVoice }
+    if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }
     $command = $arguments.Command
     $givenName = $arguments.Name
     $givenServer = $arguments.Server
@@ -1783,7 +1871,7 @@ try {
         exit 0
     }
     if ($command -eq 'admin') {
-        # The admin page (GM accounts): the server and the account as for a join, then the browser.
+        # The admin page (GM and custom room editor accounts): the server and the account as for a join, then the browser.
         $failed = 'Could not open the admin page: '
         $serverList = @(Get-OfferedServers $settings)
         $server = "$(Select-Server $serverList $givenServer)".Trim()
@@ -1796,9 +1884,9 @@ try {
         if (-not $keyed.Count) { throw 'No saved account of this server. Join it once with your GM account first.' }
         $entry = Select-Account $keyed $givenName
         if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
-        $link = Request-AdminLink $serverIp $folder $hostName $entry
+        $link = Request-AdminLink $serverIp $folder $hostName $entry (Get-LauncherLanguage)
         if ($link.Problem) { throw $link.Problem }
-        Write-Host "Opening the admin page for $($entry.name) in your browser (the link works once, for one minute)."
+        Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url
         exit 0
     }
@@ -1910,6 +1998,7 @@ try {
         if ($width) { Write-Host '' }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
     }
     exit 0
 } catch {

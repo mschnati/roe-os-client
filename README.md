@@ -17,9 +17,9 @@ desktop). Open the link and click the download arrow at the top right ("Download
 1. Double-click **join-roe-os.cmd**. If Windows warns you: **More info > Run anyway**.
 2. The server **ROE-OS (roe-os.de)** is already selected, and you see how many people play in
    each region and how many wait for each mode (solo, duo, squad, FPP), refreshed while the window
-   is open. Another server: **Add server** and enter its address. The language and the color
-   theme (35, among them Catppuccin, Nord, One Dark Pro, Monokai and light ones) are at the top
-   right.
+   is open. Another server: **Add server** and enter its address. The language (English, Danish,
+   German, French, Spanish, Russian, Brazilian Portuguese) and the color theme (35, among them
+   Catppuccin, Nord, One Dark Pro, Monokai and light ones) are at the top right.
 3. **Create a new account** (first time) or pick yours.
 4. **Game folder:** click **Browse** and pick the Ring of Elysium folder, usually
    `C:\Program Files (x86)\Steam\steamapps\common\Ring of Elysium`. Tick **DirectX 12** to play
@@ -69,6 +69,12 @@ play: the game's original file is saved and put back when the game closes.
 
 **Don't** copy the DLL into the game folder yourself. Else you lose your original file.
 
+## :speech_balloon: In-game chat
+
+Press **Enter** in the game to chat. The game opens its chat only when an empty file
+`FileDriven\_GM_CONTROL_` is in the game folder, so the launcher puts it there while you play and
+removes it when the game closes.
+
 ## :shield: Firewall
 
 The script adds Windows Firewall rules so the game can only talk to the servers you joined and
@@ -86,9 +92,13 @@ too: `python3 join-roe-os.py --steam-setup`.
 
 ## :gear: Server admins (GM accounts)
 
-If the server's host made your account a GM, the window shows **Advanced > Open the admin
-page** for it: your browser opens the server's admin page (bots, matchmaking, status), logged in
+If the server's host made your account a GM, the window shows **Open the custom room editor** for it,
+right of **Advanced settings**: your browser opens the server's admin page (bots, matchmaking, status), logged in
 as that account. No password: the link works once, for one minute.
+
+If the server lets your account edit its own custom rooms, the same place shows **Open the custom
+room editor**: in the browser you change the mode, bots and bot strength of the custom rooms you
+opened.
 
 ## More
 
@@ -99,5 +109,5 @@ as that account. No password: the link works once, for one minute.
 - **The server:** [ring-of-elysium-open-source](https://github.com/mschnati/ring-of-elysium-open-source)
 
 An unofficial fan project. It contains no game files and changes nothing in your game folder
-except the voice DLL while you play. License: GPL-3.0 ([LICENSE](LICENSE)); the voice DLL
+except the voice DLL and the chat file while you play. License: GPL-3.0 ([LICENSE](LICENSE)); the voice DLL
 contains Opus (BSD, [third_party/LICENSE.opus](third_party/LICENSE.opus)).

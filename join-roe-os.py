@@ -54,7 +54,8 @@
 # Steam is closed.
 #
 # GM accounts: --admin (with --server and --name as for a join) opens the server's admin page in the
-# browser with a one-time login link, as join-roe-os.cmd admin.
+# browser with a one-time login link, as join-roe-os.cmd admin; for a custom room editor account the
+# same page shows only its custom rooms (the custom room editor).
 #
 # Game files: before a join, join-roe-os.py checks the files other launchers and lobby patchers change (the
 # .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install and looks
@@ -62,6 +63,10 @@
 # differs it says which and how to repair it (Steam's Verify integrity of game files) and asks whether
 # to start anyway. The hashes are kept by size and write time in ~/.config/roe-join/file-check.json,
 # so only the first start hashes the files. --skip-file-check leaves the check out.
+#
+# In-game chat: the 2022 client opens its chat input with Enter only when an empty file
+# FileDriven/_GM_CONTROL_ is in the game folder. join-roe-os.py creates it while the game runs and
+# removes it afterwards (one that was there before stays).
 #
 # Nothing else in the game folder is changed. Needs Python 3.8 or newer, nothing else.
 import os
@@ -733,19 +738,115 @@ def voice_install(client, backups, dll, expected=None, running=game_running):
     return True
 
 
-def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running):
-    """start_game with our voice DLL (dll) in place while the game runs."""
+# --- In-game chat -------------------------------------------------------------------------------
+# The 2022 client opens its chat input with Enter only when an empty file FileDriven/_GM_CONTROL_ is in
+# the game folder (it looks once, at start). A clean install has none, so players could not chat.
+# join-roe-os.py puts one there while the game runs and removes it when the game exits, but only one it
+# made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
+# with ours, so one left by a crash or a closed terminal is removed at the next start.
+CHAT_MARKER = '_GM_CONTROL_'
+
+
+def chat_markers():
+    return CONFIG / 'roe-join' / 'chat-marker'
+
+
+def chat_marker_record(markers, client):
+    return Path(markers) / (hashlib.sha256(str(client).encode()).hexdigest()[:12] + '.txt')
+
+
+def child(folder, name):
+    """folder/name, by an existing entry of any case (wine sees the names without case)."""
+    try:
+        for path in Path(folder).iterdir():
+            if path.name.lower() == name.lower():
+                return path
+    except OSError:
+        pass
+    return Path(folder) / name
+
+
+def chat_marker(client):
+    return child(child(client, 'FileDriven'), CHAT_MARKER)
+
+
+def chat_marker_add(client, markers):
+    """Puts the marker into client. True when it is ours (made now, or ours left by a crash), so
+    chat_marker_remove takes it out after the game."""
+    marker = chat_marker(client)
+    record = chat_marker_record(markers, client)
+    if marker.exists():
+        return record.is_file()
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(str(client), encoding='utf-8')   # first, so a crash right after leaves no marker unknown
+    except OSError:
+        pass
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch(exist_ok=False)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            record.unlink()
+        print(f'In-game chat: could not create {marker} ({error}); the game starts, but Enter does not open the chat.')
+        return False
+    return True
+
+
+def chat_marker_remove(client, markers, running=game_running, wait=0, ours=False):
+    """Removes our marker from client (ours: chat_marker_add said so, else by the record). False when
+    it could not."""
+    record = chat_marker_record(markers, client)
+    if not ours and not record.is_file():
+        return True
+    deadline = time.monotonic() + wait
+    while running(client):
+        if time.monotonic() >= deadline:
+            return False   # the game still runs: removed at the next start
+        time.sleep(1)
+    try:
+        chat_marker(client).unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        print(f'In-game chat: could not remove {chat_marker(client)} ({error}); the next start tries again.')
+        return False
+    with contextlib.suppress(OSError):
+        record.unlink()
+    return True
+
+
+def chat_marker_remove_all(markers, running=game_running):
+    """At every start: ours removed wherever a crash or a closed terminal left it."""
+    for path in sorted(Path(markers).glob('*.txt')):
+        try:
+            client = path.read_text(encoding='utf-8').strip()
+        except OSError:
+            continue
+        if client:
+            chat_marker_remove(client, markers, running)
+
+
+def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running, markers=None):
+    """start_game with our voice DLL (dll) and the chat marker in place while the game runs."""
     backups = backups or voice_backups()
-    installed = False
+    markers = markers or chat_markers()
+    installed = marked = False
     if dll and options.dry_run:
         print(f'Would put our {VOICE_FILE} ({dll}) into {client} (the original kept in {Path(client) / VOICE_BACKUP})')
     elif dll:
         installed = voice_install(client, backups, dll, expected, running)
+    if options.dry_run:
+        print(f'Would create {chat_marker(client)} (the in-game chat) unless it is there')
+    else:
+        marked = chat_marker_add(client, markers)
     try:
         return start_game(client, arguments, options, watch)
     finally:
         if installed:
             voice_restore(client, backups, running, wait=15)
+        if marked:
+            chat_marker_remove(client, markers, running, wait=15, ours=True)
 
 
 # --- Questions and the account service ---------------------------------------------------------
@@ -1134,7 +1235,8 @@ def account(ip, port, folder, line):
         raw = socket.create_connection((ip, port), timeout=5)
     except OSError:
         return None
-    with raw, context.wrap_socket(raw, server_hostname='roe_server') as tls:
+    # The name sent (SNI) is a normal domain: Iran's filter drops a handshake naming roe_server. The certificate check is the pin.
+    with raw, context.wrap_socket(raw, server_hostname='roe-os.de') as tls:
         cert = tls.getpeercert(binary_form=True)
         if cert is None:
             raise Failure('The server did not provide a TLS certificate.')
@@ -1195,7 +1297,8 @@ def parse_arguments(argv):
                         help=f'write every server\'s accounts (their keys!) into one file ({BACKUP_FILE} by default) for another computer')
     backup.add_argument('--import', dest='import_', metavar='FILE', help='merge such a file (also from join-roe-os.cmd export) into this computer')
     parser.add_argument('--admin', action='store_true',
-                        help="GM accounts: open the server's admin page in the browser (with --server and --name as for a join)")
+                        help="GM and custom room editor accounts: open the server's admin page or custom room editor in the browser "
+                             "(with --server and --name as for a join)")
     parser.add_argument('--skip-file-check', action='store_true',
                         help='no check of the game files (the ones other launchers change) before the join')
     parser.add_argument('--steam-setup', nargs='?', const='on', choices=('on', 'off'),
@@ -1207,11 +1310,17 @@ def parse_arguments(argv):
     return parser.parse_args(argv)
 
 
-# --- The admin page (GM accounts) ---------------------------------------------------------------
+# --- The admin page (GM and custom room editor accounts) -----------------------------------------
 def account_role(reply):
-    """'admin', 'gm' or 'player' from the answer to ROLE; '' for an unknown key, an older server or no
-    answer. An admin is a GM that may also change the server's technical settings."""
-    return {'OK admin': 'admin', 'OK gm': 'gm', 'OK player': 'player'}.get(reply or '', '')
+    """'admin', 'gm', 'editor' or 'player' from the answer to ROLE; '' for an unknown key, an older server
+    or no answer. An admin is a GM that may also change the server's technical settings; an editor is a
+    player who may change their own custom rooms on the admin page (the custom room editor)."""
+    return {'OK admin': 'admin', 'OK gm': 'gm', 'OK editor': 'editor', 'OK player': 'player'}.get(reply or '', '')
+
+
+def admin_page_name(role):
+    """What the admin page is for an account's role: the custom room editor for an editor."""
+    return 'custom room editor' if role == 'editor' else 'admin page'
 
 
 def domain_host(host):
@@ -1223,8 +1332,36 @@ def domain_host(host):
         return bool(re.fullmatch(r'[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+', host or ''))
 
 
-def admin_link(reply, host):
-    """(the admin page's one-time login link, None) from the answer to WEB, or (None, why there is none)."""
+ADMIN_LANGUAGES = ('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')
+
+
+def admin_language(code):
+    """The admin page's language for a language code or locale ("pt_BR.UTF-8", "de-DE"): one of
+    ADMIN_LANGUAGES, else en."""
+    code = (code or '').strip().lower()[:2]
+    return code if code in ADMIN_LANGUAGES else 'en'
+
+
+def system_language(environ=None):
+    """The admin page's language from the system's locale (LC_ALL, LC_MESSAGES, LANG, the first of
+    LANGUAGE, then Python's locale), mapped by admin_language."""
+    environ = os.environ if environ is None else environ
+    for name in ('LC_ALL', 'LC_MESSAGES', 'LANG', 'LANGUAGE'):
+        value = (environ.get(name) or '').split(':')[0]
+        if value and value not in ('C', 'POSIX') and not value.startswith('C.'):
+            return admin_language(value)
+        if value:
+            break
+    if environ is os.environ:
+        import locale
+        with contextlib.suppress(Exception):
+            return admin_language(locale.getlocale()[0])
+    return 'en'
+
+
+def admin_link(reply, host, lang='en'):
+    """(the admin page's one-time login link in the language lang, None) from the answer to WEB, or
+    (None, why there is none)."""
     problems = {'DENIED': 'This account has no GM rights on this server.', 'NONE': 'This server has no admin page.',
                 'INVALID': 'This server has no admin page.', 'LIMIT': 'Too many attempts from this address. Try again in a minute.',
                 'BANNED': 'This account or your address is banned on this server.'}
@@ -1243,16 +1380,18 @@ def admin_link(reply, host):
         if len(base) > 200 or not re.fullmatch(r'https?://[!-~]+', base):
             return None, 'The server names no valid admin page address.'
         base = base.rstrip('/')
-    return f'{base}/login?ticket={ticket}', None
+    return f'{base}/login?ticket={ticket}&lang={admin_language(lang)}', None
 
 
-def admin_page(request, entry, host):
-    """The login link for a saved account (its role first: a player's account asks for no ticket)."""
+def admin_page(request, entry, host, lang='en'):
+    """(login link, problem, role) for a saved account (its role first: a player's account asks for no
+    ticket); the page in the language lang."""
     if not entry or not entry.get('token'):
-        return None, 'Choose a saved account of this server (one with a key).'
-    if account_role(request(f'ROLE {entry["token"]}')) == 'player':
-        return None, 'This account has no GM rights on this server.'
-    return admin_link(request(f'WEB {entry["token"]}'), host)
+        return None, 'Choose a saved account of this server (one with a key).', ''
+    role = account_role(request(f'ROLE {entry["token"]}'))
+    if role == 'player':
+        return None, 'This account has no GM rights on this server.', role
+    return *admin_link(request(f'WEB {entry["token"]}'), host, lang), role
 
 
 MAX_ADDRESSES = 64
@@ -1527,7 +1666,7 @@ def backup_command(options, settings, root=None, question=ask):
 
 
 def admin_command(options, settings, opener=None):
-    """--admin: the server and the account as for a join, then the browser at the admin page."""
+    """--admin: the server and the account as for a join, then the browser at the admin page (or custom room editor)."""
     servers = offered_servers(settings)
     server = choose_server(servers, options.server).strip()
     if not server:
@@ -1547,10 +1686,10 @@ def admin_command(options, settings, opener=None):
     if not entry:
         raise Failure(f'No saved account named {options.name} for this server.' if options.name else
                       'Choose a saved account: the admin page is for existing GM accounts.')
-    url, problem = admin_page(lambda line: account(ip, 8002, folder, line), entry, host)
+    url, problem, role = admin_page(lambda line: account(ip, 8002, folder, line), entry, host, system_language())
     if problem:
         raise Failure(problem)
-    print(f'Opening the admin page for {entry["name"]} in your browser (the link works once, for one minute).')
+    print(f'Opening the {admin_page_name(role)} for {entry["name"]} in your browser (the link works once, for one minute).')
     if opener is None:
         import webbrowser
         opener = webbrowser.open
@@ -2075,6 +2214,7 @@ def main(argv=None):
     print()
     if not options.dry_run:
         voice_restore_all(voice_backups())   # ours left by a crash: the original back first
+        chat_marker_remove_all(chat_markers())
     problems = []
 
     # 1. The game.

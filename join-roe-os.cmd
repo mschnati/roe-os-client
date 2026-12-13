@@ -48,8 +48,9 @@ exit /b 1
 # the selected one; the accounts on that server ("Create a new account" makes one); the game
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. Under "Advanced": the firewall rules (on, off, reset, show), the account backup
-# (export, import) and the log; for an account with GM rights on the selected server (ROLE) also
-# "Open the admin page" (for others it is not shown; the server checks the rights again).
+# (export, import) and the log. Right of the "Advanced" header, for an account with GM rights on
+# the selected server (ROLE): "Open the admin page", for an account that may edit its own custom
+# rooms: "Open the custom room editor" (for others it is not shown; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -100,6 +101,10 @@ exit /b 1
 # %APPDATA%\roe-join\voice-backup\ and put back when the game exits, or at the next start after a
 # crash or a closed window.
 #
+# In-game chat: the 2022 client opens its chat input with Enter only when an empty file
+# FileDriven\_GM_CONTROL_ is in the game folder. join-roe-os.cmd creates it while the game runs and
+# removes it afterwards (one that was there before stays).
+#
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
 # and looks for files a clean install does not have (proxy DLLs such as dinput8.dll, data_exp.vfs).
@@ -113,7 +118,8 @@ exit /b 1
 #
 # GM accounts: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin page in
 # the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
-# it is https://admin.<the server's domain>). Other accounts are told they have no GM rights.
+# it is https://admin.<the server's domain>); for a custom room editor account the same page shows only
+# its custom rooms. Other accounts are told they have no GM rights.
 #
 # Account backup: join-roe-os.cmd export [FILE] writes every server's accounts (their keys), certificate
 # pin and name into one file (default roe-join-accounts.json here); join-roe-os.cmd import FILE merges
@@ -1657,12 +1663,14 @@ function Connect-Account([string]$Ip, [string]$Folder, $Accounts, $Entry, [strin
     return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service }
 }
 # --- The admin page (GM accounts) ------------------------------------------------------------
-# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'player', or '' (an
-# unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
-# for gm and admin (an admin is a GM that may also change the server's technical settings).
+# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
+# (an unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
+# for gm and admin (an admin is a GM that may also change the server's technical settings) and
+# "Open the custom room editor" for editor (a player who may change their own custom rooms there).
 function Get-AccountRole([string]$Reply) {
     if ($Reply -ceq 'OK admin') { return 'admin' }
     if ($Reply -ceq 'OK gm') { return 'gm' }
+    if ($Reply -ceq 'OK editor') { return 'editor' }
     if ($Reply -ceq 'OK player') { return 'player' }
     return ''
 }
@@ -1672,8 +1680,23 @@ function Test-DomainHost([string]$HostName) {
     if ([Net.IPAddress]::TryParse($HostName, [ref]$address)) { return $false }
     return $HostName -match '^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$'
 }
-# The admin page's one-time login link from the answer to WEB (Url), or why there is none (Problem).
-function Get-AdminLink([string]$Reply, [string]$HostName) {
+# The admin page's language for a language code or culture name ('pt-BR'): one of the window's
+# languages (en, da, de, fr, es, ru, pt), else en.
+function Get-AdminLanguage([string]$Code) {
+    $code = "$Code".Trim().ToLowerInvariant()
+    if ($code.Length -gt 2) { $code = $code.Substring(0, 2) }
+    if ($code -in @('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')) { return $code }
+    return 'en'
+}
+# The launcher's language for the console: the window's choice (ui-language.txt), else Windows' UI language.
+function Get-LauncherLanguage {
+    $file = Join-Path $joinRoot 'ui-language.txt'
+    try { if (Test-Path -LiteralPath $file -PathType Leaf) { return Get-AdminLanguage ([IO.File]::ReadAllText($file)) } } catch { }
+    return Get-AdminLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
+}
+# The admin page's one-time login link from the answer to WEB (Url), in the language Language,
+# or why there is none (Problem).
+function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'en') {
     $result = [pscustomobject]@{ Url = ''; Problem = '' }
     if ($Reply -ceq 'DENIED') { $result.Problem = 'This account has no GM rights on this server.'; return $result }
     if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no admin page.'; return $result }
@@ -1693,34 +1716,99 @@ function Get-AdminLink([string]$Reply, [string]$HostName) {
         if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid admin page address.'; return $result }
         $base = $base.TrimEnd('/')
     }
-    $result.Url = "$base/login?ticket=$ticket"
+    $result.Url = "$base/login?ticket=$ticket&lang=$(Get-AdminLanguage $Language)"
     return $result
 }
+# What the admin page is for an account's role: the custom room editor for an editor.
+function Get-AdminPageName([string]$Role) {
+    if ($Role -eq 'editor') { return 'custom room editor' }
+    return 'admin page'
+}
 # Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket.
-function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry) {
-    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).' } }
-    if ((Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")) -eq 'player') {
-        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.' }
+# a player's account never asks for a ticket. Role: the account's role. Language: the page's.
+function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry, [string]$Language = 'en') {
+    if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
+    $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
+    if ($role -eq 'player') {
+        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
     }
-    return Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName
+    $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName $Language
+    $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
+    return $link
 }
 
-# Our voice DLL in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
-# to the server. Returns Process and VoiceOn: when true, Restore-Voice once the game exits.
+# --- In-game chat ----------------------------------------------------------------------------
+# The 2022 client opens its chat input with Enter only when an empty file FileDriven\_GM_CONTROL_ is
+# in the game folder (it looks once, at start). A clean install has none, so players could not chat.
+# join-roe-os.cmd puts one there while the game runs and removes it when the game exits, but only one
+# it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
+# folders with ours, so one left by a crash or a closed window is removed at the next start.
+$chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
+function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
+function Get-ChatMarkerRecord([string]$Client) { return Join-Path $chatMarkers ((Get-FirewallGroup $Client) + '.txt') }
+# Puts the marker into Client. True when it is ours (made now, or ours left by a crash), so
+# Remove-ChatMarker takes it out after the game.
+function Add-ChatMarker([string]$Client) {
+    $marker = Get-ChatMarker $Client
+    $record = Get-ChatMarkerRecord $Client
+    if (Test-Path -LiteralPath $marker) { return [bool](Test-Path -LiteralPath $record -PathType Leaf) }
+    # The record first, so a crash right after leaves no marker it does not know.
+    try { [void](New-Item -ItemType Directory -Force -Path $chatMarkers); [IO.File]::WriteAllText($record, $Client) } catch { }
+    try {
+        [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker))
+        $stream = [IO.File]::Open($marker, [IO.FileMode]::CreateNew)
+        $stream.Dispose()
+        return $true
+    } catch {
+        Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        Write-Host "In-game chat: could not create $marker ($($_.Exception.Message)); the game starts, but Enter does not open the chat." -ForegroundColor Yellow
+        return $false
+    }
+}
+# Removes our marker from Client (Ours: Add-ChatMarker said so, else by the record). False when it could not.
+function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [bool]$Ours = $false) {
+    $record = Get-ChatMarkerRecord $Client
+    if (-not $Ours -and -not (Test-Path -LiteralPath $record -PathType Leaf)) { return $true }
+    $deadline = (Get-Date).AddSeconds($Wait)
+    while (Test-GameRunning $Client) {
+        if ((Get-Date) -ge $deadline) { return $false }  # the game still runs: removed at the next start
+        Start-Sleep -Seconds 1
+    }
+    $marker = Get-ChatMarker $Client
+    try { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } } catch {
+        Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
+        return $false
+    }
+    Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    return $true
+}
+# At every start: ours removed wherever a crash or a closed window left it.
+function Remove-AllChatMarkers {
+    foreach ($file in @(Get-ChildItem -LiteralPath $chatMarkers -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
+        $client = ''
+        try { $client = [IO.File]::ReadAllText($file.FullName).Trim() } catch { }
+        if ($client) { Remove-ChatMarker $client | Out-Null }
+    }
+}
+
+# Our voice DLL and the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
+# to the server. Returns Process, VoiceOn (true: Restore-Voice once the game exits) and ChatOn
+# (true: Remove-ChatMarker then).
 function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick) {
     Write-Host ''
     Write-Host 'Starting the game.'
     $voiceOn = $false
     if ($VoicePick -and $VoicePick.Hash) { $voiceOn = Install-Voice $Client $VoicePick.Dll $VoicePick.Hash }
+    $chatOn = Add-ChatMarker $Client
     try {
         $gameArgs = @('-language=en', '-garena', "-uid=$Uid", "-server=${Ip}:$lobbyPort")
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
     } catch {
         if ($voiceOn) { Restore-Voice $Client 15 | Out-Null }
+        if ($chatOn) { Remove-ChatMarker $Client 15 $true | Out-Null }
         throw
     }
-    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn }
+    return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn; ChatOn = $chatOn }
 }
 
 # === The window ===============================================================================
@@ -1782,7 +1870,7 @@ function Invoke-Work([string]$Command, [hashtable]$Arguments, [string]$Event = '
 
 # --- Work in the background --------------------------------------------------------------------
 # The selected server: its name, version and who plays where; refreshes the names of its saved
-# accounts (renamed in the game) and their roles (Roles: key -> admin, gm or player, ROLE).
+# accounts (renamed in the game) and their roles (Roles: key -> admin, gm, editor or player, ROLE).
 function Invoke-ServerJob([string]$Server) {
     $ips = Resolve-ServerIps (Get-ServerHost $Server)
     $folder = Get-AccountFolder $Server
@@ -1804,12 +1892,12 @@ function Invoke-StatsJob([string]$Server) {
     $ip = (Resolve-ServerIps (Get-ServerHost $Server))[0]
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
-# Advanced > Open the admin page: the login link of the account (Token) in the browser.
-function Invoke-AdminJob([string]$Server, [string]$Token) {
+# Open the admin page (or the custom room editor), right of Advanced: the login link of the account (Token) in the browser.
+function Invoke-AdminJob([string]$Server, [string]$Token, [string]$Language = 'en') {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
     $folder = Get-AccountFolder $Server
-    $link = Request-AdminLink $ip $folder $hostName ([pscustomobject]@{ token = $Token })
+    $link = Request-AdminLink $ip $folder $hostName ([pscustomobject]@{ token = $Token }) $Language
     if ($link.Problem) { throw $link.Problem }
     Start-Process $link.Url
     return $link.Url
@@ -1840,10 +1928,10 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     }
     return $result
 }
-# Whether the admin page's part shows for an account (Entry) of the server: only with GM rights
-# there, as a GM or an admin (Roles from Invoke-ServerJob of that server).
+# Whether the admin page's button shows for an account (Entry) of the server: only with rights there,
+# as a GM, an admin or a custom room editor (Roles from Invoke-ServerJob of that server).
 function Test-ShowAdmin($Roles, $Entry) {
-    return [bool]($Roles -and $Entry -and $Entry.token -and ($Roles[$Entry.token] -eq 'gm' -or $Roles[$Entry.token] -eq 'admin'))
+    return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor'))
 }
 # Play: the same steps as the console's main part, with the window's answers. Token and AccountName:
 # the saved account (New: a new one); UseVoice false: no voice chat this time. Returns once the
@@ -1906,6 +1994,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
         }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
     }
     return $login.Name
 }
@@ -1998,9 +2087,11 @@ function Get-GuiLanguages {
   "Export": "Export accounts...",
   "Import": "Import accounts...",
   "Log": "Open log",
-  "Admin": "Open admin page",
+  "Admin": "Open the custom room editor",
   "BackupHelp": "Export your account keys to use them on another PC. Keep the backup private.",
   "AdminHelp": "This account can manage bots, matchmaking and server status in the browser.",
+  "CustomEditor": "Open the custom room editor",
+  "CustomEditorHelp": "Change the mode, bots and bot strength of your own custom rooms in the browser.",
   "Cancel": "Cancel",
   "Ok": "OK",
   "Address": "Server address (IP or domain)",
@@ -2075,9 +2166,11 @@ function Get-GuiLanguages {
   "Export": "Eksport\u00e9r konti...",
   "Import": "Import\u00e9r konti...",
   "Log": "\u00c5bn log",
-  "Admin": "\u00c5bn adminsiden",
+  "Admin": "\u00c5bn editoren til brugerdefinerede rum",
   "BackupHelp": "Eksport\u00e9r dine konton\u00f8gler for at bruge dem p\u00e5 en anden pc. Hold sikkerhedskopien privat.",
   "AdminHelp": "Denne konto kan administrere bots, matchmaking og serverstatus i browseren.",
+  "CustomEditor": "\u00c5bn editoren til brugerdefinerede rum",
+  "CustomEditorHelp": "Skift tilstand, bots og botstyrke i dine egne brugerdefinerede rum i browseren.",
   "Cancel": "Annuller",
   "Ok": "OK",
   "Address": "Serveradresse (IP eller dom\u00e6ne)",
@@ -2152,9 +2245,11 @@ function Get-GuiLanguages {
   "Export": "Konten exportieren...",
   "Import": "Konten importieren...",
   "Log": "Protokoll \u00f6ffnen",
-  "Admin": "Adminseite \u00f6ffnen",
+  "Admin": "Editor f\u00fcr eigene R\u00e4ume \u00f6ffnen",
   "BackupHelp": "Exportiere deine Kontoschl\u00fcssel f\u00fcr einen anderen PC. Bewahre die Sicherung vertraulich auf.",
   "AdminHelp": "Mit diesem Konto kannst du Bots, Matchmaking und Serverstatus im Browser verwalten.",
+  "CustomEditor": "Editor f\u00fcr eigene R\u00e4ume \u00f6ffnen",
+  "CustomEditorHelp": "Modus, Bots und Bot-St\u00e4rke deiner eigenen benutzerdefinierten R\u00e4ume im Browser \u00e4ndern.",
   "Cancel": "Abbrechen",
   "Ok": "OK",
   "Address": "Serveradresse (IP oder Domain)",
@@ -2229,9 +2324,11 @@ function Get-GuiLanguages {
   "Export": "Exporter les comptes...",
   "Import": "Importer les comptes...",
   "Log": "Ouvrir le journal",
-  "Admin": "Ouvrir l\u2019administration",
+  "Admin": "Ouvrir l\u2019\u00e9diteur de salons personnalis\u00e9s",
   "BackupHelp": "Exportez les cl\u00e9s de vos comptes pour les utiliser sur un autre PC. Gardez cette sauvegarde priv\u00e9e.",
   "AdminHelp": "Ce compte peut g\u00e9rer les bots, le matchmaking et l\u2019\u00e9tat du serveur dans le navigateur.",
+  "CustomEditor": "Ouvrir l\u2019\u00e9diteur de salons personnalis\u00e9s",
+  "CustomEditorHelp": "Modifiez le mode, les bots et leur niveau dans vos propres salons personnalis\u00e9s depuis le navigateur.",
   "Cancel": "Annuler",
   "Ok": "OK",
   "Address": "Adresse du serveur (IP ou domaine)",
@@ -2306,9 +2403,11 @@ function Get-GuiLanguages {
   "Export": "Exportar cuentas...",
   "Import": "Importar cuentas...",
   "Log": "Abrir registro",
-  "Admin": "Abrir administraci\u00f3n",
+  "Admin": "Abrir el editor de salas personalizadas",
   "BackupHelp": "Exporta las claves de tus cuentas para usarlas en otro PC. Guarda la copia en privado.",
   "AdminHelp": "Esta cuenta puede gestionar los bots, el emparejamiento y el estado del servidor desde el navegador.",
+  "CustomEditor": "Abrir el editor de salas personalizadas",
+  "CustomEditorHelp": "Cambia el modo, los bots y su dificultad en tus propias salas personalizadas desde el navegador.",
   "Cancel": "Cancelar",
   "Ok": "Aceptar",
   "Address": "Direcci\u00f3n del servidor (IP o dominio)",
@@ -2347,6 +2446,164 @@ function Get-GuiLanguages {
   "BadAddress": "Direcci\u00f3n IP o dominio no v\u00e1lido: {0}",
   "VoicePath": "Archivo de voz: {0}",
   "NoServerInfo": "El servicio de cuentas no responde. El servidor puede estar desconectado o aceptar solo un nombre de jugador."
+},
+  "ru": {
+  "Native": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
+  "Language": "\u042f\u0437\u044b\u043a",
+  "Theme": "\u0422\u0435\u043c\u0430",
+  "Edition": "\u0418\u0437\u0434\u0430\u043d\u0438\u0435 2022 \u0433\u043e\u0434\u0430",
+  "Subtitle": "\u041c\u0443\u043b\u044c\u0442\u0438\u043f\u043b\u0435\u0435\u0440\u043d\u044b\u0439 \u043b\u0430\u0443\u043d\u0447\u0435\u0440",
+  "Server": "\u0421\u0435\u0440\u0432\u0435\u0440",
+  "AddServer": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0441\u0435\u0440\u0432\u0435\u0440...",
+  "Account": "\u0410\u043a\u043a\u0430\u0443\u043d\u0442",
+  "NewAccount": "\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043d\u043e\u0432\u044b\u0439 \u0430\u043a\u043a\u0430\u0443\u043d\u0442",
+  "GameFolder": "\u041f\u0430\u043f\u043a\u0430 \u0438\u0433\u0440\u044b",
+  "Browse": "\u041e\u0431\u0437\u043e\u0440...",
+  "Voice": "\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0439 \u0447\u0430\u0442",
+  "ChooseFolder": "\u0412\u044b\u0431\u0440\u0430\u0442\u044c \u043f\u0430\u043f\u043a\u0443...",
+  "Advanced": "\u0414\u043e\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c\u043d\u044b\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438",
+  "Details": "\u041f\u043e\u0434\u0440\u043e\u0431\u043d\u043e\u0441\u0442\u0438",
+  "HideDetails": "\u0421\u043a\u0440\u044b\u0442\u044c \u043f\u043e\u0434\u0440\u043e\u0431\u043d\u043e\u0441\u0442\u0438",
+  "Region": "\u0420\u0435\u0433\u0438\u043e\u043d",
+  "Online": "\u041e\u043d\u043b\u0430\u0439\u043d",
+  "Queued": "\u0412 \u043e\u0447\u0435\u0440\u0435\u0434\u0438",
+  "Modes": "\u041e\u0447\u0435\u0440\u0435\u0434\u044c \u043f\u043e \u0440\u0435\u0436\u0438\u043c\u0430\u043c",
+  "Games": "\u041c\u0430\u0442\u0447\u0438",
+  "Offline": "\u041e\u0444\u043b\u0430\u0439\u043d",
+  "ServerStatus": "\u0421\u0442\u0430\u0442\u0443\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430",
+  "Play": "\u0418\u0433\u0440\u0430\u0442\u044c",
+  "Running": "\u0418\u0433\u0440\u0430 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u0430",
+  "Joining": "\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435...",
+  "Ready": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0441\u0435\u0440\u0432\u0435\u0440 \u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442, \u0437\u0430\u0442\u0435\u043c \u043d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u0418\u0433\u0440\u0430\u0442\u044c\u00bb.",
+  "FwOn": "\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430",
+  "FwOff": "\u041e\u0442\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430",
+  "FwReset": "\u0421\u0431\u0440\u043e\u0441\u0438\u0442\u044c \u0432\u0441\u0435 \u043f\u0440\u0430\u0432\u0438\u043b\u0430",
+  "FwShow": "\u041f\u043e\u043a\u0430\u0437\u0430\u0442\u044c \u043f\u0440\u0430\u0432\u0438\u043b\u0430",
+  "Export": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
+  "Import": "\u0418\u043c\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
+  "Log": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0436\u0443\u0440\u043d\u0430\u043b",
+  "Admin": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440 \u0441\u0432\u043e\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442",
+  "BackupHelp": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 \u043a\u043b\u044e\u0447\u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432, \u0447\u0442\u043e\u0431\u044b \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u0438\u0445 \u043d\u0430 \u0434\u0440\u0443\u0433\u043e\u043c \u041f\u041a. \u041d\u0438\u043a\u043e\u043c\u0443 \u043d\u0435 \u043f\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0439\u0442\u0435 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u0443\u044e \u043a\u043e\u043f\u0438\u044e.",
+  "AdminHelp": "\u042d\u0442\u043e\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u043c\u043e\u0436\u0435\u0442 \u0443\u043f\u0440\u0430\u0432\u043b\u044f\u0442\u044c \u0431\u043e\u0442\u0430\u043c\u0438, \u043f\u043e\u0434\u0431\u043e\u0440\u043e\u043c \u0438\u0433\u0440\u043e\u043a\u043e\u0432 \u0438 \u0441\u0442\u0430\u0442\u0443\u0441\u043e\u043c \u0441\u0435\u0440\u0432\u0435\u0440\u0430 \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435.",
+  "CustomEditor": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440 \u0441\u0432\u043e\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442",
+  "CustomEditorHelp": "\u041c\u0435\u043d\u044f\u0439\u0442\u0435 \u0440\u0435\u0436\u0438\u043c, \u0431\u043e\u0442\u043e\u0432 \u0438 \u0441\u043b\u043e\u0436\u043d\u043e\u0441\u0442\u044c \u0431\u043e\u0442\u043e\u0432 \u0432 \u0441\u0432\u043e\u0438\u0445 \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c\u0441\u043a\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442\u0430\u0445 \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435.",
+  "Cancel": "\u041e\u0442\u043c\u0435\u043d\u0430",
+  "Ok": "OK",
+  "Address": "\u0410\u0434\u0440\u0435\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430 (IP \u0438\u043b\u0438 \u0434\u043e\u043c\u0435\u043d)",
+  "AddressHelp": "\u0412\u0432\u0435\u0434\u0438\u0442\u0435 \u0430\u0434\u0440\u0435\u0441, \u043f\u043e\u043b\u0443\u0447\u0435\u043d\u043d\u044b\u0439 \u043e\u0442 \u0432\u043b\u0430\u0434\u0435\u043b\u044c\u0446\u0430 \u0441\u0435\u0440\u0432\u0435\u0440\u0430, \u043d\u0430\u043f\u0440\u0438\u043c\u0435\u0440 play.example.org.",
+  "PlayerName": "\u0412\u0430\u0448\u0435 \u0438\u043c\u044f (\u043e\u0442 1 \u0434\u043e 24 \u0441\u0438\u043c\u0432\u043e\u043b\u043e\u0432)",
+  "VoiceOff": "\u0412\u044b\u043a\u043b.",
+  "VoiceFileMissing": "DLL \u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442",
+  "VoiceFileInvalid": "DLL \u043d\u0435\u0434\u043e\u0441\u0442\u0443\u043f\u043d\u0430",
+  "VoiceAvailable": "\u0413\u043e\u0442\u043e\u0432\u043e",
+  "VoiceActive": "\u0410\u043a\u0442\u0438\u0432\u0435\u043d \u0432 \u0438\u0433\u0440\u0435",
+  "VoiceSessionOff": "\u0412\u044b\u043a\u043b\u044e\u0447\u0435\u043d \u043d\u0430 \u044d\u0442\u0443 \u0438\u0433\u0440\u0443",
+  "VoiceMissing": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 \u0441 {0} \u0438\u043b\u0438 \u0441\u043a\u0430\u0447\u0430\u0439\u0442\u0435 \u0444\u0430\u0439\u043b \u0437\u0434\u0435\u0441\u044c: {1}.",
+  "VoiceReady": "\u041f\u043e\u043a\u0430 \u0438\u0433\u0440\u0430 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u0430, \u043e\u043d\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 {0}. \u041f\u043e\u0441\u043b\u0435 \u0432\u044b\u0445\u043e\u0434\u0430 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0439 \u0444\u0430\u0439\u043b \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u0435\u0442\u0441\u044f.",
+  "VoiceProblem": "{0} \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 \u0441 \u0444\u0430\u0439\u043b\u043e\u043c \u0433\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0433\u043e \u0447\u0430\u0442\u0430.",
+  "LocateGame": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 Ring of Elysium \u0432 Steam. \u041e\u0442\u043c\u0435\u0442\u044c\u0442\u0435 DirectX 12, \u0447\u0442\u043e\u0431\u044b \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u043f\u0430\u043f\u043a\u0443 XVersion.",
+  "Dx11": "\u0412\u0435\u0440\u0441\u0438\u044f DirectX 11.",
+  "Dx12": "DirectX 12 \u00b7 {0}",
+  "FirewallPending": "\u041f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u0431\u0443\u0434\u0443\u0442 \u043f\u0440\u0435\u0434\u043b\u043e\u0436\u0435\u043d\u044b \u043f\u0440\u0438 \u043f\u0435\u0440\u0432\u043e\u043c \u0437\u0430\u043f\u0443\u0441\u043a\u0435 \u0438\u0433\u0440\u044b.",
+  "FirewallOn": "\u041f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u044b.",
+  "FirewallOff": "\u041f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u043e\u0442\u043a\u043b\u044e\u0447\u0435\u043d\u044b.",
+  "FirewallHelp": "\u042d\u0442\u0438 \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u0440\u0430\u0437\u0440\u0435\u0448\u0430\u044e\u0442 \u0438\u0433\u0440\u0435 \u0441\u0432\u044f\u0437\u044c \u0442\u043e\u043b\u044c\u043a\u043e \u0441 \u0434\u043e\u0432\u0435\u0440\u0435\u043d\u043d\u044b\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440\u0430\u043c\u0438. \u0414\u043b\u044f \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u044f \u0440\u0430\u0437\u0440\u0435\u0448\u0451\u043d\u043d\u044b\u0445 \u0430\u0434\u0440\u0435\u0441\u043e\u0432 \u043d\u0443\u0436\u043d\u044b \u043f\u0440\u0430\u0432\u0430 \u0430\u0434\u043c\u0438\u043d\u0438\u0441\u0442\u0440\u0430\u0442\u043e\u0440\u0430.",
+  "AskFirewall": "\u0420\u0430\u0437\u0440\u0435\u0448\u0438\u0442\u044c \u0438\u0433\u0440\u0435 \u0441\u0432\u044f\u0437\u044c \u0442\u043e\u043b\u044c\u043a\u043e \u0441 \u044d\u0442\u0438\u043c \u041f\u041a \u0438 \u0441\u0435\u0440\u0432\u0435\u0440\u0430\u043c\u0438, \u043a \u043a\u043e\u0442\u043e\u0440\u044b\u043c \u0432\u044b \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0435\u0441\u044c? \u0418\u0433\u0440\u0430 \u0442\u0430\u043a\u0436\u0435 \u043f\u044b\u0442\u0430\u0435\u0442\u0441\u044f \u0441\u0432\u044f\u0437\u0430\u0442\u044c\u0441\u044f \u0441\u043e \u0441\u0442\u0430\u0440\u044b\u043c\u0438 \u0441\u0435\u0440\u0432\u0435\u0440\u0430\u043c\u0438 \u0438\u0437\u0434\u0430\u0442\u0435\u043b\u044f. \u0414\u043b\u044f \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u044f \u044d\u0442\u0438\u0445 \u043f\u0440\u0430\u0432\u0438\u043b \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 Windows \u043d\u0443\u0436\u043d\u044b \u043f\u0440\u0430\u0432\u0430 \u0430\u0434\u043c\u0438\u043d\u0438\u0441\u0442\u0440\u0430\u0442\u043e\u0440\u0430. \u042d\u0442\u0443 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0443 \u043c\u043e\u0436\u043d\u043e \u0438\u0437\u043c\u0435\u043d\u0438\u0442\u044c \u0432 \u0434\u043e\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c\u043d\u044b\u0445 \u043d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0430\u0445.",
+  "ResetConfirm": "\u0423\u0434\u0430\u043b\u0438\u0442\u044c \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430, \u0441\u043e\u0437\u0434\u0430\u043d\u043d\u044b\u0435 \u044d\u0442\u0438\u043c \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u043e\u043c \u0438 \u0441\u0435\u0440\u0432\u0435\u0440\u043d\u044b\u043c \u043b\u0430\u0443\u043d\u0447\u0435\u0440\u043e\u043c, \u0434\u043b\u044f \u0432\u0441\u0435\u0445 \u043f\u0430\u043f\u043e\u043a \u0438\u0433\u0440\u044b? \u0415\u0441\u043b\u0438 \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u044b, \u043b\u0430\u0443\u043d\u0447\u0435\u0440 \u0437\u0430\u043f\u0440\u043e\u0441\u0438\u0442 \u043d\u043e\u0432\u044b\u0435 \u043f\u0440\u0430\u0432\u0438\u043b\u0430 \u043f\u0440\u0438 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0435\u043c \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0438.",
+  "WithoutVoice": "\u0418\u0433\u0440\u0430\u0442\u044c \u0432 \u044d\u0442\u043e\u0442 \u0440\u0430\u0437 \u0431\u0435\u0437 \u0433\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0433\u043e \u0447\u0430\u0442\u0430?",
+  "CloseConfirm": "\u041b\u0430\u0443\u043d\u0447\u0435\u0440 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0441\u044f \u0438\u043b\u0438 \u0436\u0434\u0451\u0442 \u0437\u0430\u043a\u0440\u044b\u0442\u0438\u044f \u0438\u0433\u0440\u044b. \u0412\u0441\u0451 \u0440\u0430\u0432\u043d\u043e \u0437\u0430\u043a\u0440\u044b\u0442\u044c? \u041f\u0440\u0438 \u043d\u0435\u043e\u0431\u0445\u043e\u0434\u0438\u043c\u043e\u0441\u0442\u0438 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0439 \u0433\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0439 \u0444\u0430\u0439\u043b \u0431\u0443\u0434\u0435\u0442 \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u043e\u0432\u043b\u0435\u043d \u043f\u0440\u0438 \u0441\u043b\u0435\u0434\u0443\u044e\u0449\u0435\u043c \u0437\u0430\u043f\u0443\u0441\u043a\u0435.",
+  "Contacting": "\u0421\u0432\u044f\u0437\u044c \u0441 {0}...",
+  "AddFirst": "\u0414\u043e\u0431\u0430\u0432\u044c\u0442\u0435 \u0441\u0435\u0440\u0432\u0435\u0440 \u043f\u043e IP-\u0430\u0434\u0440\u0435\u0441\u0443 \u0438\u043b\u0438 \u0434\u043e\u043c\u0435\u043d\u0443.",
+  "VoiceFolder": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 \u0441 {0}.",
+  "AllFiles": "\u0412\u0441\u0435 \u0444\u0430\u0439\u043b\u044b",
+  "Backup": "\u0420\u0435\u0437\u0435\u0440\u0432\u043d\u0430\u044f \u043a\u043e\u043f\u0438\u044f \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432",
+  "Checking": "\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 \u0438\u0433\u0440\u044b \u0432 {0}...",
+  "FolderVerified": "\u041f\u0430\u043f\u043a\u0430 \u0438\u0433\u0440\u044b: {0} (\u043f\u0440\u043e\u0432\u0435\u0440\u0435\u043d\u0430).",
+  "ConnectTo": "\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043a {0}...",
+  "GameExited": "\u0418\u0433\u0440\u0430 \u0437\u0430\u043a\u0440\u044b\u0442\u0430.",
+  "JoinFailed": "\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c\u0441\u044f: {0}",
+  "BadAddress": "\u041d\u0435\u0432\u0435\u0440\u043d\u044b\u0439 IP-\u0430\u0434\u0440\u0435\u0441 \u0438\u043b\u0438 \u0434\u043e\u043c\u0435\u043d: {0}",
+  "VoicePath": "\u0413\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0439 \u0444\u0430\u0439\u043b: {0}",
+  "NoServerInfo": "\u0421\u0435\u0440\u0432\u0438\u0441 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432 \u043d\u0435 \u043e\u0442\u0432\u0435\u0447\u0430\u0435\u0442. \u0421\u0435\u0440\u0432\u0435\u0440 \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u043e\u0444\u043b\u0430\u0439\u043d \u0438\u043b\u0438 \u043f\u0440\u0438\u043d\u0438\u043c\u0430\u0442\u044c \u0442\u043e\u043b\u044c\u043a\u043e \u0438\u043c\u044f \u0438\u0433\u0440\u043e\u043a\u0430."
+},
+  "pt": {
+  "Native": "Portugu\u00eas",
+  "Language": "Idioma",
+  "Theme": "Tema",
+  "Edition": "Edi\u00e7\u00e3o 2022",
+  "Subtitle": "Launcher multijogador",
+  "Server": "Servidor",
+  "AddServer": "Adicionar servidor...",
+  "Account": "Conta",
+  "NewAccount": "Criar uma nova conta",
+  "GameFolder": "Pasta do jogo",
+  "Browse": "Procurar...",
+  "Voice": "Chat de voz",
+  "ChooseFolder": "Escolher pasta...",
+  "Advanced": "Configura\u00e7\u00f5es avan\u00e7adas",
+  "Details": "Detalhes",
+  "HideDetails": "Ocultar detalhes",
+  "Region": "Regi\u00e3o",
+  "Online": "Online",
+  "Queued": "Na fila",
+  "Modes": "Fila por modo",
+  "Games": "Partidas",
+  "Offline": "Offline",
+  "ServerStatus": "Status do servidor",
+  "Play": "Jogar",
+  "Running": "Jogo em execu\u00e7\u00e3o",
+  "Joining": "Conectando...",
+  "Ready": "Escolha o servidor e a conta e clique em Jogar.",
+  "FwOn": "Ativar regras do firewall",
+  "FwOff": "Desativar regras do firewall",
+  "FwReset": "Redefinir todas as regras",
+  "FwShow": "Mostrar regras",
+  "Export": "Exportar contas...",
+  "Import": "Importar contas...",
+  "Log": "Abrir log",
+  "Admin": "Abrir o editor de salas personalizadas",
+  "BackupHelp": "Exporte as chaves das suas contas para us\u00e1-las em outro PC. N\u00e3o compartilhe o backup com ningu\u00e9m.",
+  "AdminHelp": "Esta conta pode gerenciar bots, matchmaking e o status do servidor no navegador.",
+  "CustomEditor": "Abrir o editor de salas personalizadas",
+  "CustomEditorHelp": "Altere o modo, os bots e a dificuldade dos bots das suas salas personalizadas no navegador.",
+  "Cancel": "Cancelar",
+  "Ok": "OK",
+  "Address": "Endere\u00e7o do servidor (IP ou dom\u00ednio)",
+  "AddressHelp": "Digite o endere\u00e7o informado pelo host do servidor, por exemplo play.example.org.",
+  "PlayerName": "Seu nome (1 a 24 caracteres)",
+  "VoiceOff": "Desligado",
+  "VoiceFileMissing": "DLL ausente",
+  "VoiceFileInvalid": "DLL indispon\u00edvel",
+  "VoiceAvailable": "Pronto",
+  "VoiceActive": "Ativo no jogo",
+  "VoiceSessionOff": "Desligado nesta sess\u00e3o",
+  "VoiceMissing": "Escolha a pasta que cont\u00e9m {0} ou baixe o arquivo em {1}.",
+  "VoiceReady": "O jogo usa {0} enquanto estiver aberto. Depois, o arquivo original \u00e9 restaurado.",
+  "VoiceProblem": "{0} Escolha a pasta com o arquivo de voz.",
+  "LocateGame": "Escolha a pasta do Ring of Elysium na Steam. Marque DirectX 12 para usar a pasta XVersion.",
+  "Dx11": "Vers\u00e3o DirectX 11.",
+  "Dx12": "DirectX 12 \u00b7 {0}",
+  "FirewallPending": "As regras do firewall ser\u00e3o oferecidas na primeira vez que voc\u00ea jogar.",
+  "FirewallOn": "As regras do firewall est\u00e3o ativadas.",
+  "FirewallOff": "As regras do firewall est\u00e3o desativadas.",
+  "FirewallHelp": "Essas regras limitam o jogo a servidores confi\u00e1veis. Alterar os endere\u00e7os permitidos exige permiss\u00e3o de administrador.",
+  "AskFirewall": "Limitar o jogo a este PC e aos servidores em que voc\u00ea entrar? O jogo tamb\u00e9m tenta contatar os servidores antigos da publicadora. Atualizar essas regras do Firewall do Windows exige permiss\u00e3o de administrador. Voc\u00ea pode mudar isso nas configura\u00e7\u00f5es avan\u00e7adas.",
+  "ResetConfirm": "Remover as regras do firewall criadas por este launcher e pelo launcher do servidor em todas as pastas do jogo? Se as regras do firewall estiverem ativadas, este launcher pedir\u00e1 novas regras na pr\u00f3xima vez que voc\u00ea entrar.",
+  "WithoutVoice": "Jogar sem chat de voz desta vez?",
+  "CloseConfirm": "O launcher est\u00e1 conectando ou esperando o jogo fechar. Fechar mesmo assim? Se necess\u00e1rio, o arquivo de voz original ser\u00e1 restaurado na pr\u00f3xima vez.",
+  "Contacting": "Contatando {0}...",
+  "AddFirst": "Adicione um servidor pelo endere\u00e7o IP ou dom\u00ednio.",
+  "VoiceFolder": "Escolha a pasta que cont\u00e9m {0}.",
+  "AllFiles": "Todos os arquivos",
+  "Backup": "Backup das contas",
+  "Checking": "Verificando o jogo em {0}...",
+  "FolderVerified": "Pasta do jogo: {0} (verificada).",
+  "ConnectTo": "Entrando em {0}...",
+  "GameExited": "O jogo foi fechado.",
+  "JoinFailed": "N\u00e3o foi poss\u00edvel entrar: {0}",
+  "BadAddress": "Endere\u00e7o IP ou dom\u00ednio inv\u00e1lido: {0}",
+  "VoicePath": "Arquivo de voz: {0}",
+  "NoServerInfo": "O servi\u00e7o de contas n\u00e3o respondeu. O servidor pode estar offline ou aceitar apenas um nome de jogador."
 }
 }
 '@
@@ -2382,6 +2639,7 @@ function Set-GuiNote($Control, [string]$Key, [string]$Level = 'info', [object[]]
 }
 function Set-GuiLanguage([string]$Code) {
     $gui.Strings = $gui.Languages.$Code
+    $gui.Language = $Code
     Set-GuiTextResources $gui.Window
 
     $account = $gui.C.AccountBox
@@ -2846,6 +3104,8 @@ $(Get-GuiTheme $HighContrast $Theme)
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Expander">
         <StackPanel>
+          <DockPanel>
+          <ContentPresenter DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center" Content="{TemplateBinding Tag}"/>
           <ToggleButton HorizontalAlignment="Left" Content="{TemplateBinding Header}" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" FontWeight="SemiBold" Foreground="{DynamicResource Secondary}">
             <ToggleButton.FocusVisualStyle>
               <Style TargetType="Control">
@@ -2868,6 +3128,7 @@ $(Get-GuiTheme $HighContrast $Theme)
               </ControlTemplate.Triggers>
             </ControlTemplate></ToggleButton.Template>
           </ToggleButton>
+          </DockPanel>
           <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
         </StackPanel>
         <ControlTemplate.Triggers>
@@ -3031,6 +3292,9 @@ $(Get-GuiTheme $HighContrast $Theme)
           </StackPanel>
         </Border>
         <Expander x:Name="AdvancedBox" Header="{DynamicResource Ui.Advanced}">
+          <Expander.Tag>
+            <Button x:Name="AdminButton" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True" Content="{DynamicResource Ui.Admin}" ToolTip="{DynamicResource Ui.AdminHelp}"/>
+          </Expander.Tag>
       <StackPanel Margin="0,6,0,0">
         <TextBlock x:Name="FirewallText" TextWrapping="Wrap"/>
         <WrapPanel Margin="0,6,0,0">
@@ -3045,12 +3309,6 @@ $(Get-GuiTheme $HighContrast $Theme)
           <Button x:Name="ImportButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Import}"/>
           <Button x:Name="LogButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Log}"/>
         </WrapPanel>
-        <StackPanel x:Name="AdminPanel" Margin="0,6,0,0" Visibility="Collapsed">
-          <TextBlock TextWrapping="Wrap" Text="{DynamicResource Ui.AdminHelp}"/>
-          <WrapPanel Margin="0,6,0,0">
-            <Button x:Name="AdminButton" Margin="0,0,6,6" Content="{DynamicResource Ui.Admin}"/>
-          </WrapPanel>
-        </StackPanel>
       </StackPanel>
         </Expander>
       </StackPanel>
@@ -3094,7 +3352,7 @@ $(Get-GuiTheme $HighContrast $Theme)
 function Get-GuiControlNames {
     return @('ThemePanel', 'ThemeBox', 'LanguageBox', 'ServerBox', 'AddServerButton', 'RegionTable', 'ServerStats', 'AccountBox', 'GameBox', 'BrowseButton', 'Dx12Box', 'GameNote', 'VoiceBox', 'VoiceButton', 'VoiceNote',
         'PlayButton', 'StatusText', 'DetailsButton', 'DetailsBox', 'AdvancedBox', 'FirewallText', 'FirewallOnButton', 'FirewallOffButton', 'FirewallResetButton',
-        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminPanel', 'AdminButton', 'VoiceLabel', 'VoiceStatus')
+        'FirewallShowButton', 'ExportButton', 'ImportButton', 'LogButton', 'AdminButton', 'VoiceLabel', 'VoiceStatus')
 }
 function Get-InputXaml([bool]$HighContrast = [Windows.SystemParameters]::HighContrast, [string]$Theme = "$($gui.Theme)") {
     return @"
@@ -3387,7 +3645,7 @@ function Update-AccountList {
     } finally {
         $gui.Updating = $false
     }
-    Update-AdminPanel
+    Update-AdminButton
 }
 # The selected account's saved entry, or $null for "Create a new account".
 function Get-SelectedAccount {
@@ -3395,19 +3653,29 @@ function Get-SelectedAccount {
     if ($index -ge 0 -and $index -lt @($gui.Accounts).Count) { return $gui.Accounts[$index] }
     return $null
 }
-# The admin page's part under Advanced: there only for an account with GM rights on the selected server.
-function Update-AdminPanel {
+# The admin page's button, right of the Advanced header: there only for an account with GM rights on
+# the selected server, or as the custom room editor for an editor account (its own text and tooltip).
+function Update-AdminButton {
     $roles = if ($gui.RolesServer -and $gui.RolesServer -eq (Get-SelectedServer)) { $gui.Roles } else { $null }
-    $gui.C.AdminPanel.Visibility = if (Test-ShowAdmin $roles (Get-SelectedAccount)) { 'Visible' } else { 'Collapsed' }
+    $entry = Get-SelectedAccount
+    $show = Test-ShowAdmin $roles $entry
+    $gui.C.AdminButton.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
+    $editor = $show -and $roles[$entry.token] -eq 'editor'
+    $help = if ($editor) { 'Ui.CustomEditorHelp' } else { 'Ui.AdminHelp' }
+    $gui.C.AdminButton.SetResourceReference([Windows.FrameworkElement]::ToolTipProperty, $help)
+    $gui.C.AdminButton.SetResourceReference([Windows.Automation.AutomationProperties]::HelpTextProperty, $help)
+    $gui.C.AdminButton.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, $(if ($editor) { 'Ui.CustomEditor' } else { 'Ui.Admin' }))
 }
 function Open-GuiAdmin {
     $server = Get-SelectedServer
     $entry = Get-SelectedAccount
     if (-not $server -or -not $entry -or -not $entry.token -or $gui.SideJob) { return }
-    Add-Line "Opening the admin page for $($entry.name) ..."
-    Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)" } {
+    $role = if ($gui.Roles -and $gui.RolesServer -eq $server) { $gui.Roles[$entry.token] } else { '' }
+    $gui.AdminPage = Get-AdminPageName $role
+    Add-Line "Opening the $($gui.AdminPage) for $($entry.name) ..."
+    Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)"; Language = "$($gui.Language)" } {
         param($done)
-        if ($done.Ok) { Add-Line 'The admin page is open in your browser (its login link works once, for one minute).' } else { Add-Line "Could not open the admin page: $($done.Message)" 'error' }
+        if ($done.Ok) { Add-Line "The $($gui.AdminPage) is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the $($gui.AdminPage): $($done.Message)" 'error' }
     }
 }
 function Request-ServerInfo {
@@ -3436,7 +3704,7 @@ function Show-ServerInfo($Done) {
         Update-AccountList
         if ($index -lt $gui.C.AccountBox.Items.Count) { $gui.C.AccountBox.SelectedIndex = $index }
     }
-    Update-AdminPanel
+    Update-AdminButton
 }
 # While the window is open (Start-Gui's timer): the region table of the selected server again, from a
 # server that answered STATS, only while the worker has nothing else to do and no game is joined or
@@ -3722,7 +3990,7 @@ function Start-Gui([string]$Code) {
     Set-GuiNote $gui.C.StatusText Ready muted
 
     Add-Handler $gui.C.ServerBox 'SelectionChanged' { if (-not $gui.Updating) { $gui.Roles = $null; $gui.RolesServer = ''; Update-AccountList; Request-ServerInfo } }
-    Add-Handler $gui.C.AccountBox 'SelectionChanged' { if (-not $gui.Updating) { Update-AdminPanel } }
+    Add-Handler $gui.C.AccountBox 'SelectionChanged' { if (-not $gui.Updating) { Update-AdminButton } }
     Add-Handler $gui.C.AdminButton 'Click' { Open-GuiAdmin }
     Add-Handler $gui.C.AddServerButton 'Click' { Add-GuiServer }
     Add-Handler $gui.C.BrowseButton 'Click' { Select-GameFolder }
@@ -3757,6 +4025,7 @@ function Start-Gui([string]$Code) {
     $statsTimer.Start()
     # Our voice DLL left by a crash or a closed window: the original back first.
     Start-Work 'Restore-AllVoice' @{} $null
+    Start-Work 'Remove-AllChatMarkers' @{} $null
     Request-ServerInfo
     [void]$window.ShowDialog()
     $timer.Stop()
@@ -3804,12 +4073,12 @@ try {
     $skipFileCheck = $argText -match '(^|\s)--skip-file-check(?=\s|$)'
     $argText = ($argText -replace '(^|\s)--skip-file-check(?=\s|$)', ' ').Trim()
     $usage = ('Usage: join-roe-os.cmd [--console] [--skip-file-check] [-Server <address>] [-Name <name>] | firewall [on|off|reset] | voice [on|off] | export [FILE] | import FILE' + "`n" +
-        'For GM accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page)' + "`n" +
+        'For GM and custom room editor accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page or custom room editor)' + "`n" +
         'The window: join-roe-os.cmd without arguments, or join-roe-os.cmd --window')
     $arguments = Read-Arguments $argText
     # Ours left by a crash or a closed window: the original back first. Not for "admin", which
     # runs next to a game this script started (its join puts the DLL back when the game exits).
-    if ($arguments.Command -ne 'admin') { Restore-AllVoice }
+    if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }
     $command = $arguments.Command
     $givenName = $arguments.Name
     $givenServer = $arguments.Server
@@ -3861,7 +4130,7 @@ try {
         exit 0
     }
     if ($command -eq 'admin') {
-        # The admin page (GM accounts): the server and the account as for a join, then the browser.
+        # The admin page (GM and custom room editor accounts): the server and the account as for a join, then the browser.
         $failed = 'Could not open the admin page: '
         $serverList = @(Get-OfferedServers $settings)
         $server = "$(Select-Server $serverList $givenServer)".Trim()
@@ -3874,9 +4143,9 @@ try {
         if (-not $keyed.Count) { throw 'No saved account of this server. Join it once with your GM account first.' }
         $entry = Select-Account $keyed $givenName
         if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
-        $link = Request-AdminLink $serverIp $folder $hostName $entry
+        $link = Request-AdminLink $serverIp $folder $hostName $entry (Get-LauncherLanguage)
         if ($link.Problem) { throw $link.Problem }
-        Write-Host "Opening the admin page for $($entry.name) in your browser (the link works once, for one minute)."
+        Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url
         exit 0
     }
@@ -3988,6 +4257,7 @@ try {
         if ($width) { Write-Host '' }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
     }
     exit 0
 } catch {
