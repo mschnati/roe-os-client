@@ -12,9 +12,11 @@ CHANGELOG.md.
   language box, `join-roe-os.cmd admin` the window's saved choice or else Windows' language,
   `python3 join-roe-os.py --admin` the system's language (`LC_ALL`, `LC_MESSAGES`, `LANG`,
   `LANGUAGE`); any other language opens in English. The same in with-steam/join-roe-os.cmd.
-- In-game chat opens with Enter: the launcher creates the file the game checks for at start
-  (`FileDriven\_GM_CONTROL_` in the game folder, empty). Without it the 2022 client never opens
-  its chat input. The file is there only while the game runs and removed when it exits; after a
+- In-game chat opens with Enter for GM accounts (gm, moderator, admin, the server's owner): the
+  launcher creates the file the game checks for at start (`FileDriven\_GM_CONTROL_` in the game
+  folder, empty) only when the server says so after the login (`GMCHAT`); other players and
+  servers that do not know `GMCHAT` get no file. Without it the 2022 client never opens its chat
+  input. The file is there only while the game runs and removed when it exits; after a
   crash or a closed window the next start removes it. One that was there before (from another
   launcher) stays. If the game folder is read-only, the launcher says so and starts the game
   without chat. The same in with-steam/join-roe-os.cmd and join-roe-os.py.

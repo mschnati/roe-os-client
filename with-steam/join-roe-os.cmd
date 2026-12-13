@@ -110,8 +110,9 @@ exit /b 1
 # crash or a closed window.
 #
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
-# FileDriven\_GM_CONTROL_ is in the game folder. join-roe-os.cmd creates it while the game runs and
-# removes it afterwards (one that was there before stays).
+# FileDriven\_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
+# moderator, admin or the owner) join-roe-os.cmd creates it while the game runs and removes it
+# afterwards (one that was there before stays). Other players get no chat input in the game.
 #
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
@@ -1501,7 +1502,7 @@ function Invoke-Login([string]$Ip, [string]$Folder, $Accounts, $Entry, [string]$
             foreach ($a in $sorted) { [void]$Accounts.Add($a) }
             Save-Accounts $Folder $Accounts | Out-Null
             Write-Host "Logged in as $($Entry.name)"
-            return [pscustomobject]@{ Uid = $uid; Name = $Entry.name }
+            return [pscustomobject]@{ Uid = $uid; Name = $Entry.name; Token = $Entry.token }
         }
         Stop-Refused $reply $Entry.name
     }
@@ -1678,13 +1679,24 @@ function Register-LobbyName([string]$Ip, [string]$Name) {
 # Logs in with Entry (Select-Account's answer; $null: a new account, named Name if given). Servers
 # with accounts hand out a one-time ticket that the game passes on as its -uid; a server without an
 # account service gets the name on the lobby port (Register-LobbyName). Returns Uid ('1' without
-# accounts), Name (the account's current name) and Accounts (the server has an account service).
+# accounts), Name (the account's current name), Accounts (the server has an account service) and
+# Chat (a GM account: the in-game chat marker, Test-GameChat).
 function Connect-Account([string]$Ip, [string]$Folder, $Accounts, $Entry, [string]$Name) {
     $login = Invoke-Login $Ip $Folder $Accounts $Entry $Name
     $service = $null -ne $login.Uid
     if (-not $service) { Register-LobbyName $Ip $login.Name }
     $uid = if ($service) { $login.Uid } else { '1' }
-    return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service }
+    $chat = $service -and (Test-GameChat $Ip $Folder $login.Token)
+    return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service; Chat = $chat }
+}
+# Whether the account (Token) gets the in-game chat marker: the server answers GMCHAT with OK on
+# only for gm, moderator, admin and the owner. Anything else (OK off, an older server's INVALID,
+# no answer) is no.
+function Test-GameChat([string]$Ip, [string]$Folder, [string]$Token) {
+    if (-not $Token) { return $false }
+    $reply = $null
+    try { $reply = Invoke-Account $Ip $Folder "GMCHAT $Token" } catch { }
+    return $reply -ceq 'OK on'
 }
 # --- The admin page (GM accounts) ------------------------------------------------------------
 # An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
@@ -1763,9 +1775,9 @@ function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Ent
 
 # --- In-game chat ----------------------------------------------------------------------------
 # The 2022 client opens its chat input with Enter only when an empty file FileDriven\_GM_CONTROL_ is
-# in the game folder (it looks once, at start). A clean install has none, so players could not chat.
-# join-roe-os.cmd puts one there while the game runs and removes it when the game exits, but only one
-# it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
+# in the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
+# Test-GameChat) join-roe-os.cmd puts one there while the game runs and removes it when the game
+# exits, but only one it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
 # folders with ours, so one left by a crash or a closed window is removed at the next start.
 $chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
 function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
@@ -1815,15 +1827,18 @@ function Remove-AllChatMarkers {
     }
 }
 
-# Our voice DLL and the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
+# Our voice DLL and, for a GM account (Chat), the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
 # to the server. Returns Process, VoiceOn (true: Restore-Voice once the game exits) and ChatOn
 # (true: Remove-ChatMarker then).
-function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick, [string[]]$Extra = @()) {
+function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick, [string[]]$Extra = @(), [bool]$Chat = $false) {
     Write-Host ''
     Write-Host 'Starting the game.'
     $voiceOn = $false
     if ($VoicePick -and $VoicePick.Hash) { $voiceOn = Install-Voice $Client $VoicePick.Dll $VoicePick.Hash }
-    $chatOn = Add-ChatMarker $Client
+    # The chat marker only for a GM account (Chat: Connect-Account's); ours from an earlier run is
+    # gone already (Remove-AllChatMarkers at the start).
+    $chatOn = $false
+    if ($Chat) { $chatOn = Add-ChatMarker $Client }
     try {
         $gameArgs = @('-language=en', '-garena', "-uid=$Uid", "-server=${Ip}:$lobbyPort") + @($Extra | Where-Object { $_ } | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } })
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
@@ -2446,7 +2461,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
         try { $stats = Get-ServerStats $serverIp $folder } catch { }
         if ($info -match '^OK ') { Send-GuiEvent 'stats' ((Format-ServerNow $info $stats) -replace ' \| ', "`n") }
     }
-    $game = Start-Game $client $login.Uid $serverIp $voicePick @($Extra)
+    $game = Start-Game $client $login.Uid $serverIp $voicePick @($Extra) -Chat $login.Chat
     Send-GuiEvent 'game' $game.VoiceOn
     try {
         # While the game runs: the server's numbers every 30 s.
@@ -5030,7 +5045,7 @@ try {
     # 5. The game (started by Steam: with what the player wrote after %command%).
     $extra = @()
     if ($steamGame) { $extra = @($steamGame.Extra) }
-    $game = Start-Game $client $login.Uid $serverIp $voicePick $extra
+    $game = Start-Game $client $login.Uid $serverIp $voicePick $extra -Chat $login.Chat
     try {
         # While the game runs: the server's numbers every 30 s, in the window title and on one line
         # here that is written over each time.

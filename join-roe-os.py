@@ -65,8 +65,9 @@
 # so only the first start hashes the files. --skip-file-check leaves the check out.
 #
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
-# FileDriven/_GM_CONTROL_ is in the game folder. join-roe-os.py creates it while the game runs and
-# removes it afterwards (one that was there before stays).
+# FileDriven/_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
+# moderator, admin or the owner) join-roe-os.py creates it while the game runs and removes it
+# afterwards (one that was there before stays). Other players get no chat input in the game.
 #
 # Nothing else in the game folder is changed. Needs Python 3.8 or newer, nothing else.
 import os
@@ -740,9 +741,9 @@ def voice_install(client, backups, dll, expected=None, running=game_running):
 
 # --- In-game chat -------------------------------------------------------------------------------
 # The 2022 client opens its chat input with Enter only when an empty file FileDriven/_GM_CONTROL_ is in
-# the game folder (it looks once, at start). A clean install has none, so players could not chat.
-# join-roe-os.py puts one there while the game runs and removes it when the game exits, but only one it
-# made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
+# the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
+# game_chat) join-roe-os.py puts one there while the game runs and removes it when the game exits, but
+# only one it made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
 # with ours, so one left by a crash or a closed terminal is removed at the next start.
 CHAT_MARKER = '_GM_CONTROL_'
 
@@ -827,8 +828,22 @@ def chat_marker_remove_all(markers, running=game_running):
             chat_marker_remove(client, markers, running)
 
 
-def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running, markers=None):
-    """start_game with our voice DLL (dll) and the chat marker in place while the game runs."""
+def game_chat(request, token):
+    """Whether the account (token) gets the in-game chat marker: the server answers GMCHAT with OK on
+    only for gm, moderator, admin and the owner. Anything else (OK off, an older server's INVALID, no
+    answer) is no."""
+    if not token:
+        return False
+    try:
+        return request(f'GMCHAT {token}') == 'OK on'
+    except Exception:
+        return False
+
+
+def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running, markers=None,
+         chat=False):
+    """start_game with our voice DLL (dll) and, for a GM account (chat), the chat marker in place while
+    the game runs. Ours from an earlier run is gone already (chat_marker_remove_all at the start)."""
     backups = backups or voice_backups()
     markers = markers or chat_markers()
     installed = marked = False
@@ -837,8 +852,8 @@ def play(client, arguments, options, watch=None, dll=None, expected=None, backup
     elif dll:
         installed = voice_install(client, backups, dll, expected, running)
     if options.dry_run:
-        print(f'Would create {chat_marker(client)} (the in-game chat) unless it is there')
-    else:
+        print(f'Would create {chat_marker(client)} (the in-game chat) for a GM account unless it is there')
+    elif chat:
         marked = chat_marker_add(client, markers)
     try:
         return start_game(client, arguments, options, watch)
@@ -2316,6 +2331,7 @@ def main(argv=None):
         who = entry['name'] if entry else options.name or 'a new account'
         print(f'Would log in to {ip}:{account_port} as {who} (accounts in {folder / "accounts.json"})')
         uid = '<ticket>'
+        chat = False
     else:
         print(f'Contacting {ip} ...')
         # The server's name (INFO).
@@ -2343,7 +2359,10 @@ def main(argv=None):
         if accounts and not options.name and refresh_names(accounts, request):
             save_accounts(folder, accounts)
         entry = pick_account()
-        uid, _ = login(request, lambda name: plain_name(ip, lobby_port, name), folder, accounts, entry, options.name)
+        uid, name = login(request, lambda name: plain_name(ip, lobby_port, name), folder, accounts, entry, options.name)
+        # The in-game chat marker only for a GM account (names are unique on a server).
+        token = next((a['token'] for a in accounts if a['name'] == name and a.get('token')), '')
+        chat = uid != '1' and game_chat(request, token)
         # What runs on the server now (counts only, no names).
         try:
             info = account(ip, account_port, folder, 'INFO')
@@ -2372,7 +2391,7 @@ def main(argv=None):
     if not options.dry_run:
         print('Starting the game.')
     result = play(client, ['-language=en', '-garena', f'-uid={uid}', f'-server={ip}:{lobby_port}'], options,
-                  None if options.dry_run else watch, dll=dll, expected=expected)
+                  None if options.dry_run else watch, dll=dll, expected=expected, chat=chat)
     return 1 if problems else result
 
 

@@ -86,8 +86,9 @@ exit /b 1
 # crash or a closed window.
 #
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
-# FileDriven\_GM_CONTROL_ is in the game folder. join-roe-os.cmd creates it while the game runs and
-# removes it afterwards (one that was there before stays).
+# FileDriven\_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
+# moderator, admin or the owner) join-roe-os.cmd creates it while the game runs and removes it
+# afterwards (one that was there before stays). Other players get no chat input in the game.
 #
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
@@ -282,7 +283,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
         try { $stats = Get-ServerStats $serverIp $folder } catch { }
         if ($info -match '^OK ') { Send-GuiEvent 'stats' ((Format-ServerNow $info $stats) -replace ' \| ', "`n") }
     }
-    $game = Start-Game $client $login.Uid $serverIp $voicePick
+    $game = Start-Game $client $login.Uid $serverIp $voicePick -Chat $login.Chat
     Send-GuiEvent 'game' $game.VoiceOn
     try {
         # While the game runs: the server's numbers every 30 s.

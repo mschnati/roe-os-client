@@ -383,22 +383,51 @@ class ChatMarker(unittest.TestCase):
     def test_play(self):
         # A stand-in Proton logs whether the game sees the marker; after it exits the marker is gone.
         log = Path(self.tmp.name) / 'log'
-        fake = touch(Path(self.tmp.name) / 'FakeProton/proton', f'#!/bin/sh\ntest -f FileDriven/_GM_CONTROL_ && echo yes > "{log}"\n')
+        fake = touch(Path(self.tmp.name) / 'FakeProton/proton', f'#!/bin/sh\nif test -f FileDriven/_GM_CONTROL_; then echo yes > "{log}"; fi\n')
         fake.chmod(0o755)
         compat = Path(self.tmp.name) / 'pfx'
         (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
         options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
         with self.quiet:
-            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers, chat=True), 0)
         self.assertEqual(log.read_text(), 'yes\n')
         self.assertFalse(self.marker.exists())
-        # One there before: the game sees it, and it stays.
-        self.marker.write_text('')
+        # Not a GM account: no marker while the game runs.
         log.unlink()
         with self.quiet:
             self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
-        self.assertEqual(log.read_text(), 'yes\n')
-        self.assertTrue(self.marker.is_file())
+        self.assertFalse(log.exists())
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(list(self.markers.glob('*')) if self.markers.exists() else [])
+        # One there before: the game sees it, and it stays (a GM's and a player's start alike).
+        self.marker.write_text('')
+        for chat in (True, False):
+            with self.subTest(chat=chat):
+                with self.quiet:
+                    self.assertEqual(join.play(str(self.game), [], options, markers=self.markers, chat=chat), 0)
+                self.assertEqual(log.read_text(), 'yes\n')
+                self.assertTrue(self.marker.is_file())
+                log.unlink()
+        # Ours left by a GM's crash: removed at the next start, whoever logs in then.
+        self.marker.unlink()
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertFalse(log.exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_game_chat(self):
+        # GMCHAT: OK on only for gm and above; OK off, an older server's INVALID, no answer: no marker.
+        self.assertTrue(join.game_chat(FakeService({f'GMCHAT {T1}': 'OK on'}), T1))
+        for reply in ('OK off', 'INVALID', 'DENIED', 'LIMIT', None, 'OK on extra'):
+            with self.subTest(reply=reply):
+                self.assertFalse(join.game_chat(FakeService({f'GMCHAT {T1}': reply}), T1))
+        self.assertFalse(join.game_chat(FakeService({}), ''))   # no key (a server without accounts): not asked
+
+        def broken(line):
+            raise OSError('gone')
+        self.assertFalse(join.game_chat(broken, T1))
 
     def test_dry_run_writes_nothing(self):
         options = argparse.Namespace(proton=None, compat=None, dry_run=True)
@@ -406,6 +435,7 @@ class ChatMarker(unittest.TestCase):
         with unittest.mock.patch.object(join, 'start_game', return_value=0), contextlib.redirect_stdout(out):
             join.play(str(self.game), [], options, markers=self.markers)
         self.assertIn('Would create', out.getvalue())
+        self.assertIn('for a GM account', out.getvalue())
         self.assertFalse(self.marker.exists())
         self.assertFalse(self.markers.exists())
 
@@ -1171,10 +1201,10 @@ class JoinCmdChat(unittest.TestCase):
         (base / 'game/FileDriven').mkdir()
 
     def test_functions(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 20)
 
     def test_functions_steam(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 13, WITH_STEAM)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 20, WITH_STEAM)
 
 
 class JoinCmdChatPaths(unittest.TestCase):
@@ -1186,7 +1216,9 @@ class JoinCmdChatPaths(unittest.TestCase):
                 self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }'), 2)
                 self.assertIn("Start-Work 'Remove-AllChatMarkers' @{} $null", text)
                 self.assertIn("if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }", text)
-                self.assertIn('$chatOn = Add-ChatMarker $Client', text)
+                self.assertIn('if ($Chat) { $chatOn = Add-ChatMarker $Client }', text)
+                self.assertEqual(text.count(' -Chat $login.Chat'), 2)
+                self.assertIn('$chat = $service -and (Test-GameChat $Ip $Folder $login.Token)', text)
                 self.assertNotIn('\u2014', text)
 
 

@@ -71,9 +71,9 @@ play: the game's original file is saved and put back when the game closes.
 
 ## :speech_balloon: In-game chat
 
-Press **Enter** in the game to chat. The game opens its chat only when an empty file
-`FileDriven\_GM_CONTROL_` is in the game folder, so the launcher puts it there while you play and
-removes it when the game closes.
+The game opens its chat (**Enter**) only when an empty file `FileDriven\_GM_CONTROL_` is in the
+game folder. The launcher puts it there only for GM accounts (gm, moderator, admin) while they play
+and removes it when the game closes; other players have no chat input in the game.
 
 ## :shield: Firewall
 

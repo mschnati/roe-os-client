@@ -55,10 +55,37 @@ function Start-Process { param($FilePath, $WorkingDirectory, [switch]$PassThru, 
 }
 $global:StartFails = $false
 $g = Start-Game $game '7' '127.0.0.1' $null 6>$null
+Check 'start: no marker for a player' (-not $g.ChatOn -and -not $global:SawMarker -and -not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
+[IO.File]::WriteAllText($marker, '')
+$g = Start-Game $game '7' '127.0.0.1' $null 6>$null
+Check 'start: a player''s own marker stays' (-not $g.ChatOn -and $global:SawMarker -and (Records) -eq 0)
+Remove-Item -LiteralPath $marker
+$g = Start-Game $game '7' '127.0.0.1' $null -Chat $true 6>$null
 Check 'start: marker while the game runs' ($g.ChatOn -and $global:SawMarker -and -not $g.VoiceOn)
 Remove-ChatMarker $game 15 $g.ChatOn | Out-Null
 Check 'start: removed after the game' (-not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
 $global:StartFails = $true
 $stop = ''
-try { Start-Game $game '7' '127.0.0.1' $null 6>$null | Out-Null } catch { $stop = $_.Exception.Message }
+try { Start-Game $game '7' '127.0.0.1' $null -Chat $true 6>$null | Out-Null } catch { $stop = $_.Exception.Message }
 Check 'start fails: removed' ($stop -eq 'no game' -and -not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
+
+# GMCHAT (Test-GameChat): only OK on gives the marker; OK off, an older server's INVALID, no answer, an error: none.
+function Invoke-Account([string]$Ip, [string]$Folder, [string]$Line) {
+    $global:Asked = $Line
+    if ($global:Reply -eq 'throw') { throw 'gone' }
+    return $global:Reply
+}
+$global:Reply = 'OK on'
+Check 'gmchat: on' ((Test-GameChat '127.0.0.1' $Base ('a' * 64)) -and $global:Asked -ceq ('GMCHAT ' + ('a' * 64)))
+$off = $true
+foreach ($r in @('OK off', 'INVALID', 'DENIED', $null, 'throw', 'ok on')) { $global:Reply = $r; if (Test-GameChat '127.0.0.1' $Base ('a' * 64)) { $off = $false } }
+Check 'gmchat: anything else off' $off
+$global:Asked = ''
+Check 'gmchat: no key, not asked' (-not (Test-GameChat '127.0.0.1' $Base '') -and -not $global:Asked)
+# Connect-Account: Chat from GMCHAT with the logged in account's key; none without an account service.
+function Invoke-Login { return [pscustomobject]@{ Uid = '9'; Name = 'Anna'; Token = ('b' * 64) } }
+$global:Reply = 'OK on'
+$c = Connect-Account '127.0.0.1' $Base $null $null ''
+Check 'connect: a GM gets the chat' ($c.Chat -and $c.Uid -eq '9' -and $global:Asked -ceq ('GMCHAT ' + ('b' * 64)))
+$global:Reply = 'OK off'
+Check 'connect: a player does not' (-not (Connect-Account '127.0.0.1' $Base $null $null '').Chat)
