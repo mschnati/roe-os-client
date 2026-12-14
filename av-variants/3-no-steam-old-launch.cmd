@@ -36,9 +36,9 @@ exit /b !ROE_JOIN_EXIT!
 # the selected one; the accounts on that server ("Create a new account" makes one); the game
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. Under "Advanced": the firewall rules (on, off, reset, show), the account backup
-# (export, import) and the log. Right of the "Advanced" header, for an account with GM rights on
-# the selected server (ROLE): "Open the admin page", for an account that may edit its own custom
-# rooms: "Open the custom room editor" (for others it is not shown; the server checks the rights again).
+# (export, import) and the log. Right of the "Advanced" header, for every account the selected
+# server lets use its admin web page (ROLE): "Open Server WebUI" (profile, teams, tournaments, own
+# custom rooms, Weapon Stats; staff tools for GM accounts; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -105,10 +105,10 @@ exit /b !ROE_JOIN_EXIT!
 # The server can name the oldest version of this script it takes (VERSION); an older one stops
 # before the game starts and says where to get the new one.
 #
-# GM accounts: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin page in
-# the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
-# it is https://admin.<the server's domain>); for a custom room editor account the same page shows only
-# its custom rooms. Other accounts are told they have no GM rights.
+# Server WebUI: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin web
+# page in the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
+# it is https://admin.<the server's domain>). It serves every account (profile, teams, tournaments, own
+# custom rooms, Weapon Stats), staff get more; an account the server refuses is told so.
 #
 # Account backup: join-roe-os.cmd export [FILE] writes every server's accounts (their keys), certificate
 # pin and name into one file (default roe-join-accounts.json here); join-roe-os.cmd import FILE merges
@@ -1662,25 +1662,27 @@ function Test-GameChat([string]$Ip, [string]$Folder, [string]$Token) {
     try { $reply = Invoke-Account $Ip $Folder "GMCHAT $Token" } catch { }
     return $reply -ceq 'OK on'
 }
-# --- The admin page (GM accounts) ------------------------------------------------------------
-# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
-# (an unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
-# for gm and admin (an admin is a GM that may also change the server's technical settings) and
-# "Open the custom room editor" for editor (a player who may change their own custom rooms there).
+# --- The Server WebUI (the server's admin web page) --------------------------------------------
+# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'public',
+# 'player', or '' (an unknown key, an older server without ROLE, no answer). An admin is a GM that
+# may also change the server's technical settings, an editor a player who may change their own
+# custom rooms, public any other account (the page without staff tools), player one the server
+# keeps off the page. The window shows "Open Server WebUI" for all but player and ''.
 function Get-AccountRole([string]$Reply) {
     if ($Reply -ceq 'OK admin') { return 'admin' }
     if ($Reply -ceq 'OK gm') { return 'gm' }
     if ($Reply -ceq 'OK editor') { return 'editor' }
+    if ($Reply -ceq 'OK public') { return 'public' }
     if ($Reply -ceq 'OK player') { return 'player' }
     return ''
 }
-# A domain (not an IP address): its admin page is https://admin.<domain> unless the server names another.
+# A domain (not an IP address): its Server WebUI is https://admin.<domain> unless the server names another.
 function Test-DomainHost([string]$HostName) {
     $address = $null
     if ([Net.IPAddress]::TryParse($HostName, [ref]$address)) { return $false }
     return $HostName -match '^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$'
 }
-# The admin page's language for a language code or culture name ('pt-BR'): one of the window's
+# The Server WebUI's language for a language code or culture name ('pt-BR'): one of the window's
 # languages (en, da, de, fr, es, ru, pt), else en.
 function Get-AdminLanguage([string]$Code) {
     $code = "$Code".Trim().ToLowerInvariant()
@@ -1694,12 +1696,12 @@ function Get-LauncherLanguage {
     try { if (Test-Path -LiteralPath $file -PathType Leaf) { return Get-AdminLanguage ([IO.File]::ReadAllText($file)) } } catch { }
     return Get-AdminLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
 }
-# The admin page's one-time login link from the answer to WEB (Url), in the language Language,
+# The Server WebUI's one-time login link from the answer to WEB (Url), in the language Language,
 # or why there is none (Problem).
 function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'en') {
     $result = [pscustomobject]@{ Url = ''; Problem = '' }
-    if ($Reply -ceq 'DENIED') { $result.Problem = 'This account has no GM rights on this server.'; return $result }
-    if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no admin page.'; return $result }
+    if ($Reply -ceq 'DENIED') { $result.Problem = 'This account may not use the Server WebUI on this server.'; return $result }
+    if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no Server WebUI.'; return $result }
     if ($Reply -ceq 'LIMIT') { $result.Problem = 'Too many attempts from this address. Try again in a minute.'; return $result }
     if ($Reply -ceq 'BANNED') { $result.Problem = 'This account or your address is banned on this server.'; return $result }
     if ($Reply -cnotmatch '^OK ([0-9a-f]{64}) (\S+)') { $result.Problem = "The account service answered: $Reply"; return $result }
@@ -1707,30 +1709,25 @@ function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'e
     $base = $Matches[2]
     if ($base -ceq '-') {
         if (-not (Test-DomainHost $HostName)) {
-            $result.Problem = 'This server has no admin page address (its admin can set one: roe_server set admin-url URL).'
+            $result.Problem = 'This server has no Server WebUI address (its admin can set one: roe_server set admin-url URL).'
             return $result
         }
         $base = "https://admin.$($HostName.ToLowerInvariant())"
     } else {
         try { $base = [Uri]::UnescapeDataString($base) } catch { $base = '' }
-        if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid admin page address.'; return $result }
+        if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid Server WebUI address.'; return $result }
         $base = $base.TrimEnd('/')
     }
     $result.Url = "$base/login?ticket=$ticket&lang=$(Get-AdminLanguage $Language)"
     return $result
 }
-# What the admin page is for an account's role: the custom room editor for an editor.
-function Get-AdminPageName([string]$Role) {
-    if ($Role -eq 'editor') { return 'custom room editor' }
-    return 'admin page'
-}
-# Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket. Role: the account's role. Language: the page's.
+# Asks the server for the Server WebUI's login link of a saved account (Entry): its role first, so
+# a refused (player) account never asks for a ticket. Role: the account's role. Language: the page's.
 function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry, [string]$Language = 'en') {
     if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
     $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
     if ($role -eq 'player') {
-        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
+        return [pscustomobject]@{ Url = ''; Problem = 'This account may not use the Server WebUI on this server.'; Role = $role }
     }
     $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName $Language
     $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
@@ -1863,7 +1860,7 @@ function Get-ErrorMessage($Record) {
     return "$($exception.Message)"
 }
 # Runs one piece of work in the worker and reports it (done: Ok, Result, Message, Details).
-# Event: 'done' for the worker, 'side-done' for the side worker (the admin page).
+# Event: 'done' for the worker, 'side-done' for the side worker (the Server WebUI).
 function Invoke-Work([string]$Command, [hashtable]$Arguments, [string]$Event = 'done') {
     $done = [pscustomobject]@{ Ok = $true; Result = $null; Message = ''; Details = '' }
     try { $done.Result = & $Command @Arguments }
@@ -1873,7 +1870,7 @@ function Invoke-Work([string]$Command, [hashtable]$Arguments, [string]$Event = '
 
 # --- Work in the background --------------------------------------------------------------------
 # The selected server: its name, version and who plays where; refreshes the names of its saved
-# accounts (renamed in the game) and their roles (Roles: key -> admin, gm, editor or player, ROLE).
+# accounts (renamed in the game) and their roles (Roles: key -> admin, gm, editor, public or player, ROLE).
 function Invoke-ServerJob([string]$Server) {
     $ips = Resolve-ServerIps (Get-ServerHost $Server)
     $folder = Get-AccountFolder $Server
@@ -1895,7 +1892,7 @@ function Invoke-StatsJob([string]$Server) {
     $ip = (Resolve-ServerIps (Get-ServerHost $Server))[0]
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
-# Open the admin page (or the custom room editor), right of Advanced: the login link of the account (Token) in the browser.
+# Open Server WebUI, right of Advanced: the login link of the account (Token) in the browser.
 function Invoke-AdminJob([string]$Server, [string]$Token, [string]$Language = 'en') {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
@@ -1931,10 +1928,10 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     }
     return $result
 }
-# Whether the admin page's button shows for an account (Entry) of the server: only with rights there,
-# as a GM, an admin or a custom room editor (Roles from Invoke-ServerJob of that server).
+# Whether the Server WebUI's button shows for an account (Entry) of the server: for every account the
+# server lets on the page (any role but player and ''; Roles from Invoke-ServerJob of that server).
 function Test-ShowAdmin($Roles, $Entry) {
-    return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor'))
+    return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor', 'public'))
 }
 # Play: the same steps as the console's main part, with the window's answers. Token and AccountName:
 # the saved account (New: a new one); UseVoice false: no voice chat this time. Returns once the
@@ -2090,11 +2087,9 @@ function Get-GuiLanguages {
   "Export": "Export accounts...",
   "Import": "Import accounts...",
   "Log": "Open log",
-  "Admin": "Open the custom room editor",
+  "Admin": "Open Server WebUI",
   "BackupHelp": "Export your account keys to use them on another PC. Keep the backup private.",
-  "AdminHelp": "This account can manage bots, matchmaking and server status in the browser.",
-  "CustomEditor": "Open the custom room editor",
-  "CustomEditorHelp": "Change the mode, bots and bot strength of your own custom rooms in the browser.",
+  "AdminHelp": "Your profile, teams, tournaments, custom rooms and Weapon Stats in the browser (staff tools for GM accounts).",
   "Cancel": "Cancel",
   "Ok": "OK",
   "Address": "Server address (IP or domain)",
@@ -2169,11 +2164,9 @@ function Get-GuiLanguages {
   "Export": "Eksport\u00e9r konti...",
   "Import": "Import\u00e9r konti...",
   "Log": "\u00c5bn log",
-  "Admin": "\u00c5bn editoren til brugerdefinerede rum",
+  "Admin": "\u00c5bn Server WebUI",
   "BackupHelp": "Eksport\u00e9r dine konton\u00f8gler for at bruge dem p\u00e5 en anden pc. Hold sikkerhedskopien privat.",
-  "AdminHelp": "Denne konto kan administrere bots, matchmaking og serverstatus i browseren.",
-  "CustomEditor": "\u00c5bn editoren til brugerdefinerede rum",
-  "CustomEditorHelp": "Skift tilstand, bots og botstyrke i dine egne brugerdefinerede rum i browseren.",
+  "AdminHelp": "Din profil, dine hold, turneringer, brugerdefinerede rum og Weapon Stats i browseren (staff-v\u00e6rkt\u00f8jer for GM-konti).",
   "Cancel": "Annuller",
   "Ok": "OK",
   "Address": "Serveradresse (IP eller dom\u00e6ne)",
@@ -2248,11 +2241,9 @@ function Get-GuiLanguages {
   "Export": "Konten exportieren...",
   "Import": "Konten importieren...",
   "Log": "Protokoll \u00f6ffnen",
-  "Admin": "Editor f\u00fcr eigene R\u00e4ume \u00f6ffnen",
+  "Admin": "Server WebUI \u00f6ffnen",
   "BackupHelp": "Exportiere deine Kontoschl\u00fcssel f\u00fcr einen anderen PC. Bewahre die Sicherung vertraulich auf.",
-  "AdminHelp": "Mit diesem Konto kannst du Bots, Matchmaking und Serverstatus im Browser verwalten.",
-  "CustomEditor": "Editor f\u00fcr eigene R\u00e4ume \u00f6ffnen",
-  "CustomEditorHelp": "Modus, Bots und Bot-St\u00e4rke deiner eigenen benutzerdefinierten R\u00e4ume im Browser \u00e4ndern.",
+  "AdminHelp": "Dein Profil, Teams, Turniere, eigene R\u00e4ume und Weapon Stats im Browser (Staff-Werkzeuge f\u00fcr GM-Konten).",
   "Cancel": "Abbrechen",
   "Ok": "OK",
   "Address": "Serveradresse (IP oder Domain)",
@@ -2327,11 +2318,9 @@ function Get-GuiLanguages {
   "Export": "Exporter les comptes...",
   "Import": "Importer les comptes...",
   "Log": "Ouvrir le journal",
-  "Admin": "Ouvrir l\u2019\u00e9diteur de salons personnalis\u00e9s",
+  "Admin": "Ouvrir Server WebUI",
   "BackupHelp": "Exportez les cl\u00e9s de vos comptes pour les utiliser sur un autre PC. Gardez cette sauvegarde priv\u00e9e.",
-  "AdminHelp": "Ce compte peut g\u00e9rer les bots, le matchmaking et l\u2019\u00e9tat du serveur dans le navigateur.",
-  "CustomEditor": "Ouvrir l\u2019\u00e9diteur de salons personnalis\u00e9s",
-  "CustomEditorHelp": "Modifiez le mode, les bots et leur niveau dans vos propres salons personnalis\u00e9s depuis le navigateur.",
+  "AdminHelp": "Votre profil, vos \u00e9quipes, tournois, salons personnalis\u00e9s et Weapon Stats dans le navigateur (outils du staff pour les comptes GM).",
   "Cancel": "Annuler",
   "Ok": "OK",
   "Address": "Adresse du serveur (IP ou domaine)",
@@ -2406,11 +2395,9 @@ function Get-GuiLanguages {
   "Export": "Exportar cuentas...",
   "Import": "Importar cuentas...",
   "Log": "Abrir registro",
-  "Admin": "Abrir el editor de salas personalizadas",
+  "Admin": "Abrir Server WebUI",
   "BackupHelp": "Exporta las claves de tus cuentas para usarlas en otro PC. Guarda la copia en privado.",
-  "AdminHelp": "Esta cuenta puede gestionar los bots, el emparejamiento y el estado del servidor desde el navegador.",
-  "CustomEditor": "Abrir el editor de salas personalizadas",
-  "CustomEditorHelp": "Cambia el modo, los bots y su dificultad en tus propias salas personalizadas desde el navegador.",
+  "AdminHelp": "Tu perfil, equipos, torneos, salas personalizadas y Weapon Stats en el navegador (herramientas del staff para cuentas GM).",
   "Cancel": "Cancelar",
   "Ok": "Aceptar",
   "Address": "Direcci\u00f3n del servidor (IP o dominio)",
@@ -2485,11 +2472,9 @@ function Get-GuiLanguages {
   "Export": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
   "Import": "\u0418\u043c\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
   "Log": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0436\u0443\u0440\u043d\u0430\u043b",
-  "Admin": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440 \u0441\u0432\u043e\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442",
+  "Admin": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c Server WebUI",
   "BackupHelp": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 \u043a\u043b\u044e\u0447\u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432, \u0447\u0442\u043e\u0431\u044b \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u0438\u0445 \u043d\u0430 \u0434\u0440\u0443\u0433\u043e\u043c \u041f\u041a. \u041d\u0438\u043a\u043e\u043c\u0443 \u043d\u0435 \u043f\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0439\u0442\u0435 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u0443\u044e \u043a\u043e\u043f\u0438\u044e.",
-  "AdminHelp": "\u042d\u0442\u043e\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442 \u043c\u043e\u0436\u0435\u0442 \u0443\u043f\u0440\u0430\u0432\u043b\u044f\u0442\u044c \u0431\u043e\u0442\u0430\u043c\u0438, \u043f\u043e\u0434\u0431\u043e\u0440\u043e\u043c \u0438\u0433\u0440\u043e\u043a\u043e\u0432 \u0438 \u0441\u0442\u0430\u0442\u0443\u0441\u043e\u043c \u0441\u0435\u0440\u0432\u0435\u0440\u0430 \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435.",
-  "CustomEditor": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0440\u0435\u0434\u0430\u043a\u0442\u043e\u0440 \u0441\u0432\u043e\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442",
-  "CustomEditorHelp": "\u041c\u0435\u043d\u044f\u0439\u0442\u0435 \u0440\u0435\u0436\u0438\u043c, \u0431\u043e\u0442\u043e\u0432 \u0438 \u0441\u043b\u043e\u0436\u043d\u043e\u0441\u0442\u044c \u0431\u043e\u0442\u043e\u0432 \u0432 \u0441\u0432\u043e\u0438\u0445 \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u044c\u0441\u043a\u0438\u0445 \u043a\u043e\u043c\u043d\u0430\u0442\u0430\u0445 \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435.",
+  "AdminHelp": "\u0412\u0430\u0448 \u043f\u0440\u043e\u0444\u0438\u043b\u044c, \u043a\u043e\u043c\u0430\u043d\u0434\u044b, \u0442\u0443\u0440\u043d\u0438\u0440\u044b, \u0441\u0432\u043e\u0438 \u043a\u043e\u043c\u043d\u0430\u0442\u044b \u0438 Weapon Stats \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435 (\u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u0430 \u0434\u043b\u044f GM-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432).",
   "Cancel": "\u041e\u0442\u043c\u0435\u043d\u0430",
   "Ok": "OK",
   "Address": "\u0410\u0434\u0440\u0435\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430 (IP \u0438\u043b\u0438 \u0434\u043e\u043c\u0435\u043d)",
@@ -2564,11 +2549,9 @@ function Get-GuiLanguages {
   "Export": "Exportar contas...",
   "Import": "Importar contas...",
   "Log": "Abrir log",
-  "Admin": "Abrir o editor de salas personalizadas",
+  "Admin": "Abrir Server WebUI",
   "BackupHelp": "Exporte as chaves das suas contas para us\u00e1-las em outro PC. N\u00e3o compartilhe o backup com ningu\u00e9m.",
-  "AdminHelp": "Esta conta pode gerenciar bots, matchmaking e o status do servidor no navegador.",
-  "CustomEditor": "Abrir o editor de salas personalizadas",
-  "CustomEditorHelp": "Altere o modo, os bots e a dificuldade dos bots das suas salas personalizadas no navegador.",
+  "AdminHelp": "Seu perfil, equipes, torneios, salas personalizadas e Weapon Stats no navegador (ferramentas da staff para contas GM).",
   "Cancel": "Cancelar",
   "Ok": "OK",
   "Address": "Endere\u00e7o do servidor (IP ou dom\u00ednio)",
@@ -3554,7 +3537,7 @@ function Start-Work([string]$Command, [hashtable]$Arguments, [scriptblock]$OnDon
     [void]$gui.Queue.Add([pscustomobject]@{ Command = $Command; Arguments = $Arguments; OnDone = $OnDone })
     Start-NextWork
 }
-# Work next to the worker's (which waits for the game while it runs): the admin page. One at a
+# Work next to the worker's (which waits for the game while it runs): the Server WebUI. One at a
 # time, in a second runspace made at its first use.
 function Start-SideWork([string]$Command, [hashtable]$Arguments, [scriptblock]$OnDone) {
     if ($gui.SideJob) { return }
@@ -3606,7 +3589,7 @@ function Update-Controls {
     $playing = [bool]$gui.Playing
     foreach ($name in @('ServerBox', 'AddServerButton', 'AccountBox', 'BrowseButton', 'Dx12Box', 'VoiceBox', 'VoiceButton', 'FirewallOnButton', 'FirewallOffButton',
             'FirewallResetButton', 'FirewallShowButton', 'ExportButton', 'ImportButton')) { $gui.C[$name].IsEnabled = -not $playing }
-    # The admin page also while the game runs: it has a worker of its own (Start-SideWork).
+    # The Server WebUI also while the game runs: it has a worker of its own (Start-SideWork).
     $gui.C.AdminButton.IsEnabled = -not $gui.SideJob
     $gui.C.PlayButton.IsEnabled = -not $playing
     $gui.C.PlayButton.Content = if ($gui.GameRunning) { $gui.Strings.Running } elseif ($playing) { $gui.Strings.Joining } else { $gui.Strings.Play }
@@ -3656,29 +3639,21 @@ function Get-SelectedAccount {
     if ($index -ge 0 -and $index -lt @($gui.Accounts).Count) { return $gui.Accounts[$index] }
     return $null
 }
-# The admin page's button, right of the Advanced header: there only for an account with GM rights on
-# the selected server, or as the custom room editor for an editor account (its own text and tooltip).
+# The Server WebUI's button, right of the Advanced header: there for every account the selected
+# server lets on the page (Test-ShowAdmin), the same text and tooltip for every role.
 function Update-AdminButton {
     $roles = if ($gui.RolesServer -and $gui.RolesServer -eq (Get-SelectedServer)) { $gui.Roles } else { $null }
-    $entry = Get-SelectedAccount
-    $show = Test-ShowAdmin $roles $entry
+    $show = Test-ShowAdmin $roles (Get-SelectedAccount)
     $gui.C.AdminButton.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
-    $editor = $show -and $roles[$entry.token] -eq 'editor'
-    $help = if ($editor) { 'Ui.CustomEditorHelp' } else { 'Ui.AdminHelp' }
-    $gui.C.AdminButton.SetResourceReference([Windows.FrameworkElement]::ToolTipProperty, $help)
-    $gui.C.AdminButton.SetResourceReference([Windows.Automation.AutomationProperties]::HelpTextProperty, $help)
-    $gui.C.AdminButton.SetResourceReference([Windows.Controls.ContentControl]::ContentProperty, $(if ($editor) { 'Ui.CustomEditor' } else { 'Ui.Admin' }))
 }
 function Open-GuiAdmin {
     $server = Get-SelectedServer
     $entry = Get-SelectedAccount
     if (-not $server -or -not $entry -or -not $entry.token -or $gui.SideJob) { return }
-    $role = if ($gui.Roles -and $gui.RolesServer -eq $server) { $gui.Roles[$entry.token] } else { '' }
-    $gui.AdminPage = Get-AdminPageName $role
-    Add-Line "Opening the $($gui.AdminPage) for $($entry.name) ..."
+    Add-Line "Opening the Server WebUI for $($entry.name) ..."
     Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)"; Language = "$($gui.Language)" } {
         param($done)
-        if ($done.Ok) { Add-Line "The $($gui.AdminPage) is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the $($gui.AdminPage): $($done.Message)" 'error' }
+        if ($done.Ok) { Add-Line "The Server WebUI is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the Server WebUI: $($done.Message)" 'error' }
     }
 }
 function Request-ServerInfo {
@@ -4076,7 +4051,7 @@ try {
     $skipFileCheck = $argText -match '(^|\s)--skip-file-check(?=\s|$)'
     $argText = ($argText -replace '(^|\s)--skip-file-check(?=\s|$)', ' ').Trim()
     $usage = ('Usage: join-roe-os.cmd [--console] [--skip-file-check] [-Server <address>] [-Name <name>] | firewall [on|off|reset] | voice [on|off] | export [FILE] | import FILE' + "`n" +
-        'For GM and custom room editor accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page or custom room editor)' + "`n" +
+        'Server WebUI: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s Server WebUI in the browser)' + "`n" +
         'The window: join-roe-os.cmd without arguments, or join-roe-os.cmd --window')
     $arguments = Read-Arguments $argText
     # Ours left by a crash or a closed window: the original back first. Not for "admin", which
@@ -4133,8 +4108,8 @@ try {
         exit 0
     }
     if ($command -eq 'admin') {
-        # The admin page (GM and custom room editor accounts): the server and the account as for a join, then the browser.
-        $failed = 'Could not open the admin page: '
+        # The Server WebUI (every account): the server and the account as for a join, then the browser.
+        $failed = 'Could not open the Server WebUI: '
         $serverList = @(Get-OfferedServers $settings)
         $server = "$(Select-Server $serverList $givenServer)".Trim()
         if (-not $server) { throw 'A server address is needed.' }
@@ -4143,12 +4118,12 @@ try {
         $folder = Get-AccountFolder $server
         $keyed = New-Object Collections.ArrayList
         foreach ($a in (Read-Accounts $folder)) { if ($a.token) { [void]$keyed.Add($a) } }
-        if (-not $keyed.Count) { throw 'No saved account of this server. Join it once with your GM account first.' }
+        if (-not $keyed.Count) { throw 'No saved account of this server. Join it once first.' }
         $entry = Select-Account $keyed $givenName
-        if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
+        if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the Server WebUI is for existing accounts.' }) }
         $link = Request-AdminLink $serverIp $folder $hostName $entry (Get-LauncherLanguage)
         if ($link.Problem) { throw $link.Problem }
-        Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
+        Write-Host "Opening the Server WebUI for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url
         exit 0
     }

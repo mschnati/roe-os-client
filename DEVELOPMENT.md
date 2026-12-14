@@ -62,21 +62,21 @@ directly becomes its parent with the box checked. It saves the resulting full fo
 `client` in roe-join.json, the same setting the console asks for, so both agree, and says
 which version is missing when the folder has no `Europa_Client.exe` for the choice.
 
-### The admin page (GM and custom room editor accounts)
+### Server WebUI (every account)
 
 `join-roe-os.cmd admin` (with `-Server` and `-Name` before it, as for a join), `python3 join-roe-os.py --admin`
-(with `--server`, `--name`) and the window's **Advanced > Open the admin page** open the
-server's admin page in the default browser. The script asks the account service for the
-account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor` or `OK player`; the window asks it
-for every saved account when the server is selected and shows the button only for a GM, an admin or
-an editor) and then for a one-time web ticket (`WEB <key>`: `OK <ticket> <url>`, 60 s, single use,
-not for players) and opens `<page>/login?ticket=<ticket>&lang=<code>`, the code one of en, da,
+(with `--server`, `--name`) and the window's **Open Server WebUI** (right of the Advanced header) open the
+server's admin web page in the default browser. It serves every logged-in account (Profile, Teams,
+Tournaments, Weapon Stats, its own custom rooms); staff get their tools too. The script asks the account
+service for the account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor`, `OK public` or `OK player`;
+`public` is any other account, `player` one whose `view.public` was revoked; the window asks it for every
+saved account when the server is selected and shows the button for every role but `player` and an unknown
+answer) and then for a one-time web ticket (`WEB <key>`: `OK <ticket> <url>`, 60 s, single use,
+`DENIED` for a `player`) and opens `<page>/login?ticket=<ticket>&lang=<code>`, the code one of en, da,
 de, fr, es, ru, pt: the window's language, for `join-roe-os.cmd admin` the window's saved choice
 (`ui-language.txt`) else Windows' UI language, for join-roe-os.py the locale (`LC_ALL`,
-`LC_MESSAGES`, `LANG`, `LANGUAGE`), else en. An editor is a player who may change their own custom rooms (the server's
-permission `custom.own`, or `roe_server set custom-editor everyone`): the window shows **Open the
-custom room editor** with its own help text, the console says "custom room editor", and the page
-shows only **My custom rooms**. The page is
+`LC_MESSAGES`, `LANG`, `LANGUAGE`), else en. The button has one text and tooltip for every role;
+the console says "Server WebUI". The page is
 at the address the server names (`roe_server set admin-url URL`), else at
 `https://admin.<the server's domain>`; a server reached by its IP address without an admin URL,
 one without the page (`NONE`) or an older one (`INVALID`) gets a clear message. The server checks

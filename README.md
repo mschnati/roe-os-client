@@ -90,15 +90,12 @@ Download [join-roe-os.py](https://github.com/mschnati/roe-os-client/blob/main/jo
 servers, accounts and voice chat as on Windows (no firewall step). Steam's Play button can start it
 too: `python3 join-roe-os.py --steam-setup`.
 
-## :gear: Server admins (GM accounts)
+## :gear: Server WebUI
 
-If the server's host made your account a GM, the window shows **Open the custom room editor** for it,
-right of **Advanced settings**: your browser opens the server's admin page (bots, matchmaking, status), logged in
-as that account. No password: the link works once, for one minute.
-
-If the server lets your account edit its own custom rooms, the same place shows **Open the custom
-room editor**: in the browser you change the mode, bots and bot strength of the custom rooms you
-opened.
+For a saved account the window shows **Open Server WebUI** right of **Advanced settings**: your
+browser opens the server's web page logged in as that account, with your profile, teams,
+tournaments, custom rooms and Weapon Stats. GM accounts also get the staff tools (bots,
+matchmaking, status). No password: the link works once, for one minute.
 
 ## More
 

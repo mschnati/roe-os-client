@@ -164,7 +164,7 @@ Check 'no Steam part' ((Get-GuiXaml) -notmatch 'Steam[A-Z]' -and -not $gui.C.Adv
     -not (Get-Ancestors $gui.C.PlayButton).Contains($gui.C.AdvancedBox))
 $dialog = [Windows.Markup.XamlReader]::Parse((Get-InputXaml))
 Check 'input dialog' ($dialog.FindName('AnswerBox') -and $dialog.FindName('OkButton') -and $dialog.FindName('PromptText'))
-# While the game runs the admin page still opens (its own worker); not twice at once.
+# While the game runs the Server WebUI still opens (its own worker); not twice at once.
 $gui.Playing = $true; $gui.GameRunning = $true; $gui.SideJob = $null
 Update-Controls
 $ok = $gui.C.AdminButton.IsEnabled -and -not $gui.C.PlayButton.IsEnabled -and -not $gui.C.AccountBox.IsEnabled -and "$($gui.C.PlayButton.Content)" -eq 'Game running'
@@ -172,7 +172,7 @@ $gui.SideJob = 'Invoke-AdminJob'
 Update-Controls
 Check 'admin while playing' ($ok -and -not $gui.C.AdminButton.IsEnabled)
 $gui.Playing = $false; $gui.GameRunning = $false; $gui.SideJob = $null
-# The admin page's button: hidden until the selected account is a GM on the selected server.
+# The Server WebUI's button: hidden until the selected server lets the selected account on its page.
 Check 'admin button hidden' ("$($gui.C.AdminButton.Visibility)" -eq 'Collapsed')
 $ga = 'a' * 64; $gb = 'b' * 64
 $gui.Servers = @([pscustomobject]@{ address = 'a.example' })
@@ -181,7 +181,7 @@ $gui.C.ServerBox.SelectedIndex = 0
 $gui.Accounts = @([pscustomobject]@{ name = 'Anna'; token = $ga }, [pscustomobject]@{ name = 'Ben'; token = $gb })
 foreach ($n in @('Anna', 'Ben', 'Create a new account')) { [void]$gui.C.AccountBox.Items.Add($n) }
 $gui.C.AccountBox.SelectedIndex = 0
-$gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
+$gui.Roles = @{ $ga = 'public'; $gb = 'player' }
 $gui.RolesServer = 'a.example'
 Update-AdminButton
 $shown = "$($gui.C.AdminButton.Visibility)"
@@ -195,11 +195,12 @@ $gui.C.AccountBox.SelectedIndex = 0
 $gui.RolesServer = 'b.example'
 Update-AdminButton
 $other = "$($gui.C.AdminButton.Visibility)"
-Check 'admin button: GM only' ($shown -eq 'Visible' -and $player -eq 'Collapsed' -and $new -eq 'Collapsed' -and $other -eq 'Collapsed')
+Check 'admin button: every account the server lets on' ($shown -eq 'Visible' -and $player -eq 'Collapsed' -and $new -eq 'Collapsed' -and $other -eq 'Collapsed')
 Check 'admin shown' ((Test-ShowAdmin @{ $ga = 'gm' } ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'player' } ([pscustomobject]@{ token = $ga })) -and
-    (Test-ShowAdmin @{ $ga = 'admin' } ([pscustomobject]@{ token = $ga })) -and (Test-ShowAdmin @{ $ga = 'editor' } ([pscustomobject]@{ token = $ga })) -and
+    (Test-ShowAdmin @{ $ga = 'admin' } ([pscustomobject]@{ token = $ga })) -and (Test-ShowAdmin @{ $ga = 'editor' } ([pscustomobject]@{ token = $ga })) -and (Test-ShowAdmin @{ $ga = 'public' } ([pscustomobject]@{ token = $ga })) -and
+    -not (Test-ShowAdmin @{ $ga = '' } ([pscustomobject]@{ token = $ga })) -and
     -not (Test-ShowAdmin $null ([pscustomobject]@{ token = $ga })) -and -not (Test-ShowAdmin @{ $ga = 'gm' } $null) -and -not (Test-ShowAdmin @{ '' = 'gm' } ([pscustomobject]@{ token = '' })))
-# A custom room editor (custom.own): the same button with its own text and tooltip, in every language.
+# Open Server WebUI: one text and tooltip for every role, in every language ("Server WebUI" untranslated).
 $gui.RolesServer = 'a.example'
 $gui.Roles = @{ $ga = 'editor'; $gb = 'player' }
 Update-AdminButton
@@ -210,10 +211,10 @@ Set-GuiLanguage 'en'
 $gui.Roles = @{ $ga = 'gm'; $gb = 'player' }
 Update-AdminButton
 $gm = @("$($gui.C.AdminButton.Content)", "$($gui.C.AdminButton.ToolTip)")
-$missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('CustomEditor', 'CustomEditorHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } } })
-Check 'admin button: custom room editor' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open the custom room editor' -and
-    $editor[2] -ceq 'Change the mode, bots and bot strength of your own custom rooms in the browser.' -and $editorDe -ceq $gui.Languages.de.CustomEditor -and
-    $gm[0] -ceq 'Open the custom room editor' -and $gm[1] -like 'This account can manage bots*' -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
+$missing = @(foreach ($l in $gui.Languages.PSObject.Properties) { foreach ($k in @('Admin', 'AdminHelp')) { if (-not "$($l.Value.$k)") { "$($l.Name).$k" } }; if ("$($l.Value.Admin)" -notlike '*Server WebUI*') { "$($l.Name).Admin" } })
+Check 'admin button: Server WebUI' ($editor[0] -eq 'Visible' -and $editor[1] -ceq 'Open Server WebUI' -and
+    $editor[2] -ceq 'Your profile, teams, tournaments, custom rooms and Weapon Stats in the browser (staff tools for GM accounts).' -and $editorDe -ceq ('Server WebUI ' + [char]0xf6 + 'ffnen') -and
+    $gm[0] -ceq $editor[1] -and $gm[1] -ceq $editor[2] -and -not $missing.Count -and @($gui.Languages.PSObject.Properties).Count -ge 7)
 # Right of the Advanced header, not inside Advanced: on its row, right-aligned, clear of its caption in every
 # language and role at the window's width; the opened part starts below it.
 function Get-Descendant($Element, [type]$Type) {
@@ -229,7 +230,7 @@ $root = $window.Content
 $advanced = $gui.C.AdvancedBox
 $admin = $gui.C.AdminButton
 $clash = @()
-foreach ($role in @('gm', 'editor')) {
+foreach ($role in @('gm', 'public')) {
     $gui.Roles = @{ $ga = $role; $gb = 'player' }
     Update-AdminButton
     foreach ($l in $gui.Languages.PSObject.Properties) {
@@ -242,8 +243,7 @@ foreach ($role in @('gm', 'editor')) {
         $b = $admin.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
         $t = $toggle.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
         $c = $caption.TranslatePoint([Windows.Point]::new(0, 0), $advanced)
-        $want = if ($role -eq 'editor') { $l.Value.CustomEditor } else { $l.Value.Admin }
-        $ok = "$($admin.Content)" -ceq $want -and "$($admin.ToolTip)" -ceq $(if ($role -eq 'editor') { $l.Value.CustomEditorHelp } else { $l.Value.AdminHelp }) -and
+        $ok = "$($admin.Content)" -ceq $l.Value.Admin -and "$($admin.ToolTip)" -ceq $l.Value.AdminHelp -and
             $admin.ActualWidth -gt 0 -and [math]::Abs($b.X + $admin.ActualWidth - $advanced.ActualWidth) -lt 1 -and
             $c.X + $caption.DesiredSize.Width + 8 -le $b.X -and $caption.ActualWidth -ge $caption.DesiredSize.Width - 0.5 -and
             [math]::Abs(($b.Y + $admin.ActualHeight / 2) - ($t.Y + $toggle.ActualHeight / 2)) -lt 1.5
@@ -387,7 +387,7 @@ $global:Sent.Clear()
 $global:Replies['STATS'] = 'OK 7,normal,4,3,0,EU%20SERVER,up,solo-tpp:3'
 $r = Invoke-StatsJob '127.0.0.5'
 Check 'stats job' ($r.Server -eq '127.0.0.5' -and $r.Regions -ceq 'EU (normal): 4 online, 3 searching (solo 3), 0 matches' -and ($global:Sent -join ',') -eq 'STATS')
-# Open the admin page: the link of the server's address in the browser; refused for a player.
+# Open Server WebUI: the link of the server's address in the browser; refused for a player.
 function Start-Process { param([Parameter(Position = 0)]$FilePath) $global:Opened = "$FilePath" }
 $global:Replies["WEB $t1"] = "OK $('c' * 64) https%3A%2F%2Fadmin.example.org"
 $url = Invoke-AdminJob '127.0.0.5' $t1
@@ -397,7 +397,7 @@ Check 'admin job: language' ($url -eq "https://admin.example.org/login?ticket=$(
 $global:Replies["ROLE $t1"] = 'OK player'
 $stop = ''
 try { Invoke-AdminJob '127.0.0.5' $t1 | Out-Null } catch { $stop = $_.Exception.Message }
-Check 'admin job: no GM' ($stop -eq 'This account has no GM rights on this server.')
+Check 'admin job: refused' ($stop -eq 'This account may not use the Server WebUI on this server.')
 
 # The play step with the game and the firewall replaced: the saved account by its key, the server's
 # name saved, the game event, the voice DLL left alone without voice.

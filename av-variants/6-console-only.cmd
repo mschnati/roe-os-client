@@ -31,9 +31,9 @@ exit /b 1
 # the selected one; the accounts on that server ("Create a new account" makes one); the game
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. Under "Advanced": the firewall rules (on, off, reset, show), the account backup
-# (export, import) and the log. Right of the "Advanced" header, for an account with GM rights on
-# the selected server (ROLE): "Open the admin page", for an account that may edit its own custom
-# rooms: "Open the custom room editor" (for others it is not shown; the server checks the rights again).
+# (export, import) and the log. Right of the "Advanced" header, for every account the selected
+# server lets use its admin web page (ROLE): "Open Server WebUI" (profile, teams, tournaments, own
+# custom rooms, Weapon Stats; staff tools for GM accounts; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
 # without any, works in the prompt. join-roe-os.cmd --console forces the console (for example from
@@ -100,10 +100,10 @@ exit /b 1
 # The server can name the oldest version of this script it takes (VERSION); an older one stops
 # before the game starts and says where to get the new one.
 #
-# GM accounts: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin page in
-# the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
-# it is https://admin.<the server's domain>); for a custom room editor account the same page shows only
-# its custom rooms. Other accounts are told they have no GM rights.
+# Server WebUI: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin web
+# page in the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
+# it is https://admin.<the server's domain>). It serves every account (profile, teams, tournaments, own
+# custom rooms, Weapon Stats), staff get more; an account the server refuses is told so.
 #
 # Account backup: join-roe-os.cmd export [FILE] writes every server's accounts (their keys), certificate
 # pin and name into one file (default roe-join-accounts.json here); join-roe-os.cmd import FILE merges
@@ -1657,25 +1657,27 @@ function Test-GameChat([string]$Ip, [string]$Folder, [string]$Token) {
     try { $reply = Invoke-Account $Ip $Folder "GMCHAT $Token" } catch { }
     return $reply -ceq 'OK on'
 }
-# --- The admin page (GM accounts) ------------------------------------------------------------
-# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'player', or ''
-# (an unknown key, an older server without ROLE, no answer). The window shows "Open the admin page"
-# for gm and admin (an admin is a GM that may also change the server's technical settings) and
-# "Open the custom room editor" for editor (a player who may change their own custom rooms there).
+# --- The Server WebUI (the server's admin web page) --------------------------------------------
+# An account's role on the server from the answer to ROLE: 'admin', 'gm', 'editor', 'public',
+# 'player', or '' (an unknown key, an older server without ROLE, no answer). An admin is a GM that
+# may also change the server's technical settings, an editor a player who may change their own
+# custom rooms, public any other account (the page without staff tools), player one the server
+# keeps off the page. The window shows "Open Server WebUI" for all but player and ''.
 function Get-AccountRole([string]$Reply) {
     if ($Reply -ceq 'OK admin') { return 'admin' }
     if ($Reply -ceq 'OK gm') { return 'gm' }
     if ($Reply -ceq 'OK editor') { return 'editor' }
+    if ($Reply -ceq 'OK public') { return 'public' }
     if ($Reply -ceq 'OK player') { return 'player' }
     return ''
 }
-# A domain (not an IP address): its admin page is https://admin.<domain> unless the server names another.
+# A domain (not an IP address): its Server WebUI is https://admin.<domain> unless the server names another.
 function Test-DomainHost([string]$HostName) {
     $address = $null
     if ([Net.IPAddress]::TryParse($HostName, [ref]$address)) { return $false }
     return $HostName -match '^[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$'
 }
-# The admin page's language for a language code or culture name ('pt-BR'): one of the window's
+# The Server WebUI's language for a language code or culture name ('pt-BR'): one of the window's
 # languages (en, da, de, fr, es, ru, pt), else en.
 function Get-AdminLanguage([string]$Code) {
     $code = "$Code".Trim().ToLowerInvariant()
@@ -1689,12 +1691,12 @@ function Get-LauncherLanguage {
     try { if (Test-Path -LiteralPath $file -PathType Leaf) { return Get-AdminLanguage ([IO.File]::ReadAllText($file)) } } catch { }
     return Get-AdminLanguage ([Globalization.CultureInfo]::CurrentUICulture.Name)
 }
-# The admin page's one-time login link from the answer to WEB (Url), in the language Language,
+# The Server WebUI's one-time login link from the answer to WEB (Url), in the language Language,
 # or why there is none (Problem).
 function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'en') {
     $result = [pscustomobject]@{ Url = ''; Problem = '' }
-    if ($Reply -ceq 'DENIED') { $result.Problem = 'This account has no GM rights on this server.'; return $result }
-    if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no admin page.'; return $result }
+    if ($Reply -ceq 'DENIED') { $result.Problem = 'This account may not use the Server WebUI on this server.'; return $result }
+    if (-not $Reply -or $Reply -ceq 'NONE' -or $Reply -ceq 'INVALID') { $result.Problem = 'This server has no Server WebUI.'; return $result }
     if ($Reply -ceq 'LIMIT') { $result.Problem = 'Too many attempts from this address. Try again in a minute.'; return $result }
     if ($Reply -ceq 'BANNED') { $result.Problem = 'This account or your address is banned on this server.'; return $result }
     if ($Reply -cnotmatch '^OK ([0-9a-f]{64}) (\S+)') { $result.Problem = "The account service answered: $Reply"; return $result }
@@ -1702,30 +1704,25 @@ function Get-AdminLink([string]$Reply, [string]$HostName, [string]$Language = 'e
     $base = $Matches[2]
     if ($base -ceq '-') {
         if (-not (Test-DomainHost $HostName)) {
-            $result.Problem = 'This server has no admin page address (its admin can set one: roe_server set admin-url URL).'
+            $result.Problem = 'This server has no Server WebUI address (its admin can set one: roe_server set admin-url URL).'
             return $result
         }
         $base = "https://admin.$($HostName.ToLowerInvariant())"
     } else {
         try { $base = [Uri]::UnescapeDataString($base) } catch { $base = '' }
-        if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid admin page address.'; return $result }
+        if ($base -notmatch '^https?://[!-~]+$' -or $base.Length -gt 200) { $result.Problem = 'The server names no valid Server WebUI address.'; return $result }
         $base = $base.TrimEnd('/')
     }
     $result.Url = "$base/login?ticket=$ticket&lang=$(Get-AdminLanguage $Language)"
     return $result
 }
-# What the admin page is for an account's role: the custom room editor for an editor.
-function Get-AdminPageName([string]$Role) {
-    if ($Role -eq 'editor') { return 'custom room editor' }
-    return 'admin page'
-}
-# Asks the server for the admin page's login link of a saved account (Entry): its role first, so
-# a player's account never asks for a ticket. Role: the account's role. Language: the page's.
+# Asks the server for the Server WebUI's login link of a saved account (Entry): its role first, so
+# a refused (player) account never asks for a ticket. Role: the account's role. Language: the page's.
 function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Entry, [string]$Language = 'en') {
     if (-not $Entry -or -not $Entry.token) { return [pscustomobject]@{ Url = ''; Problem = 'Choose a saved account of this server (one with a key).'; Role = '' } }
     $role = Get-AccountRole (Invoke-Account $Ip $Folder "ROLE $($Entry.token)")
     if ($role -eq 'player') {
-        return [pscustomobject]@{ Url = ''; Problem = 'This account has no GM rights on this server.'; Role = $role }
+        return [pscustomobject]@{ Url = ''; Problem = 'This account may not use the Server WebUI on this server.'; Role = $role }
     }
     $link = Get-AdminLink (Invoke-Account $Ip $Folder "WEB $($Entry.token)") $HostName $Language
     $link | Add-Member -NotePropertyName Role -NotePropertyValue $role
@@ -1829,7 +1826,7 @@ try {
     $skipFileCheck = $argText -match '(^|\s)--skip-file-check(?=\s|$)'
     $argText = ($argText -replace '(^|\s)--skip-file-check(?=\s|$)', ' ').Trim()
     $usage = ('Usage: join-roe-os.cmd [--console] [--skip-file-check] [-Server <address>] [-Name <name>] | firewall [on|off|reset] | voice [on|off] | export [FILE] | import FILE' + "`n" +
-        'For GM and custom room editor accounts: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s admin page or custom room editor)' + "`n" +
+        'Server WebUI: join-roe-os.cmd [-Server <address>] [-Name <name>] admin (opens the server''s Server WebUI in the browser)' + "`n" +
         'The window: 6-window-only.cmd next to this file')
     $arguments = Read-Arguments $argText
     # Ours left by a crash or a closed window: the original back first. Not for "admin", which
@@ -1886,8 +1883,8 @@ try {
         exit 0
     }
     if ($command -eq 'admin') {
-        # The admin page (GM and custom room editor accounts): the server and the account as for a join, then the browser.
-        $failed = 'Could not open the admin page: '
+        # The Server WebUI (every account): the server and the account as for a join, then the browser.
+        $failed = 'Could not open the Server WebUI: '
         $serverList = @(Get-OfferedServers $settings)
         $server = "$(Select-Server $serverList $givenServer)".Trim()
         if (-not $server) { throw 'A server address is needed.' }
@@ -1896,12 +1893,12 @@ try {
         $folder = Get-AccountFolder $server
         $keyed = New-Object Collections.ArrayList
         foreach ($a in (Read-Accounts $folder)) { if ($a.token) { [void]$keyed.Add($a) } }
-        if (-not $keyed.Count) { throw 'No saved account of this server. Join it once with your GM account first.' }
+        if (-not $keyed.Count) { throw 'No saved account of this server. Join it once first.' }
         $entry = Select-Account $keyed $givenName
-        if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the admin page is for existing GM accounts.' }) }
+        if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the Server WebUI is for existing accounts.' }) }
         $link = Request-AdminLink $serverIp $folder $hostName $entry (Get-LauncherLanguage)
         if ($link.Problem) { throw $link.Problem }
-        Write-Host "Opening the $(Get-AdminPageName $link.Role) for $($entry.name) in your browser (the link works once, for one minute)."
+        Write-Host "Opening the Server WebUI for $($entry.name) in your browser (the link works once, for one minute)."
         Start-Process $link.Url
         exit 0
     }

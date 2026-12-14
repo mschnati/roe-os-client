@@ -154,12 +154,13 @@ Serve @{ 'NEW' = $null }
 Answer @('Erik')
 $r = Connect-Account '1.2.3.4' $off (Read-Accounts $off) $null ''
 Check 'login step without a service' ($r.Uid -eq '1' -and -not $r.Accounts -and $r.Name -eq 'Erik' -and $global:Lobby -eq 'Erik')
-# The admin page (join-roe-os.cmd admin): the role, then the one-time link, its address from the server
-# or https://admin.<domain>; non-GM accounts and servers without a page get a reason.
+# The Server WebUI (join-roe-os.cmd admin): the role, then the one-time link, its address from the server
+# or https://admin.<domain>; refused accounts and servers without a page get a reason.
 $tk = 'f' * 64
 Check 'roles' ((Get-AccountRole 'OK gm') -eq 'gm' -and (Get-AccountRole 'OK player') -eq 'player' -and (Get-AccountRole 'INVALID') -eq '' -and
     (Get-AccountRole 'OK admin') -eq 'admin' -and (Get-AccountRole 'OK Admin') -eq '' -and
     (Get-AccountRole 'OK editor') -eq 'editor' -and (Get-AccountRole 'OK Editor') -eq '' -and
+    (Get-AccountRole 'OK public') -eq 'public' -and (Get-AccountRole 'OK Public') -eq '' -and
     (Get-AccountRole $null) -eq '' -and (Get-AccountRole 'OK GM') -eq '')
 Check 'domains' ((Test-DomainHost 'roe-os.de') -and (Test-DomainHost 'play.example.org') -and -not (Test-DomainHost '203.0.113.5') -and
     -not (Test-DomainHost '::1') -and -not (Test-DomainHost 'localhost') -and -not (Test-DomainHost 'a b.de'))
@@ -177,14 +178,14 @@ $joinRoot = Join-Path $Base 'lang-root'
 $system = Get-LauncherLanguage
 Set-Content -LiteralPath (Join-Path $joinRoot 'ui-language.txt') -Value 'ru' -NoNewline
 Check 'launcher language' ($system -in @('en', 'da', 'de', 'fr', 'es', 'ru', 'pt') -and (Get-LauncherLanguage) -eq 'ru')
-Check 'admin link: an IP without an address' ((Get-AdminLink "OK $tk -" '203.0.113.5').Problem -like 'This server has no admin page address*')
-Check 'admin link: refused' ((Get-AdminLink 'DENIED' 'roe-os.de').Problem -eq 'This account has no GM rights on this server.' -and
-    (Get-AdminLink 'NONE' 'roe-os.de').Problem -eq 'This server has no admin page.' -and (Get-AdminLink 'INVALID' 'roe-os.de').Problem -eq 'This server has no admin page.' -and
-    (Get-AdminLink $null 'roe-os.de').Problem -eq 'This server has no admin page.' -and (Get-AdminLink 'LIMIT' 'x.de').Problem -like 'Too many*' -and
+Check 'admin link: an IP without an address' ((Get-AdminLink "OK $tk -" '203.0.113.5').Problem -like 'This server has no Server WebUI address*')
+Check 'admin link: refused' ((Get-AdminLink 'DENIED' 'roe-os.de').Problem -eq 'This account may not use the Server WebUI on this server.' -and
+    (Get-AdminLink 'NONE' 'roe-os.de').Problem -eq 'This server has no Server WebUI.' -and (Get-AdminLink 'INVALID' 'roe-os.de').Problem -eq 'This server has no Server WebUI.' -and
+    (Get-AdminLink $null 'roe-os.de').Problem -eq 'This server has no Server WebUI.' -and (Get-AdminLink 'LIMIT' 'x.de').Problem -like 'Too many*' -and
     (Get-AdminLink "OK $tk javascript:alert(1)" 'x.de').Problem -like 'The server names no valid*' -and -not (Get-AdminLink "OK $tk javascript:alert(1)" 'x.de').Url)
 Serve @{ "ROLE $t8" = 'OK player' }
 $l = Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })
-Check 'admin: a player asks for no ticket' ($l.Problem -eq 'This account has no GM rights on this server.' -and $global:Sent -notcontains "WEB $t8")
+Check 'admin: a player asks for no ticket' ($l.Problem -eq 'This account may not use the Server WebUI on this server.' -and $global:Sent -notcontains "WEB $t8")
 Serve @{ "ROLE $t8" = 'OK gm'; "WEB $t8" = "OK $tk -" }
 $l = Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })
 Serve @{ "ROLE $t8" = 'OK gm'; "WEB $t8" = "OK $tk -" }
@@ -195,8 +196,10 @@ $l = Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Do
 Check 'admin: a GM gets the link' ($l.Url -eq "https://admin.roe-os.de/login?ticket=$tk&lang=en" -and $global:Sent -contains "WEB $t8" -and $l.Role -eq 'gm')
 Serve @{ "ROLE $t8" = 'OK editor'; "WEB $t8" = "OK $tk -" }
 $l = Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })
-Check 'admin: a custom room editor gets the link' ($l.Url -eq "https://admin.roe-os.de/login?ticket=$tk&lang=en" -and -not $l.Problem -and $l.Role -eq 'editor' -and
-    (Get-AdminPageName $l.Role) -eq 'custom room editor' -and (Get-AdminPageName 'gm') -eq 'admin page' -and (Get-AdminPageName '') -eq 'admin page')
+Serve @{ "ROLE $t8" = 'OK public'; "WEB $t8" = "OK $tk -" }
+$p = Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })
+Check 'admin: an editor and any account get the link' ($l.Url -eq "https://admin.roe-os.de/login?ticket=$tk&lang=en" -and -not $l.Problem -and $l.Role -eq 'editor' -and
+    $p.Url -eq "https://admin.roe-os.de/login?ticket=$tk&lang=en" -and -not $p.Problem -and $p.Role -eq 'public' -and $global:Sent -contains "WEB $t8")
 Serve @{ "ROLE $t8" = 'INVALID'; "WEB $t8" = 'INVALID' }
-Check 'admin: an older server' ((Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })).Problem -eq 'This server has no admin page.')
+Check 'admin: an older server' ((Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })).Problem -eq 'This server has no Server WebUI.')
 Check 'admin: no key' ((Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = '' })).Problem -like 'Choose a saved account*')

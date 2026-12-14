@@ -608,19 +608,18 @@ T1, T2, T3, T4, T5 = 'a' * 64, 'b' * 64, 'c' * 64, 'd' * 64, 'e' * 64
 class AdminPage(unittest.TestCase):
     """--admin: the role, then the one-time link; its address from the server or https://admin.<domain>."""
     def test_role_and_link(self):
-        self.assertEqual([join.account_role(r) for r in ('OK gm', 'OK player', 'INVALID', None, 'OK GM', 'OK admin', 'OK Admin', 'OK editor', 'OK Editor')],
-                         ['gm', 'player', '', '', '', 'admin', '', 'editor', ''])
-        self.assertEqual([join.admin_page_name(r) for r in ('editor', 'gm', 'admin', '')],
-                         ['custom room editor', 'admin page', 'admin page', 'admin page'])
+        self.assertEqual([join.account_role(r) for r in ('OK gm', 'OK player', 'INVALID', None, 'OK GM', 'OK admin', 'OK Admin', 'OK editor', 'OK Editor',
+                                                         'OK public', 'OK Public')],
+                         ['gm', 'player', '', '', '', 'admin', '', 'editor', '', 'public', ''])
         self.assertTrue(join.domain_host('roe-os.de') and join.domain_host('play.example.org'))
         self.assertFalse(join.domain_host('203.0.113.5') or join.domain_host('::1') or join.domain_host('localhost') or join.domain_host('a b.de'))
         self.assertEqual(join.admin_link(f'OK {T1} -', 'Roe-OS.de'), (f'https://admin.roe-os.de/login?ticket={T1}&lang=en', None))
         self.assertEqual(join.admin_link(f'OK {T1} https%3A%2F%2Fpanel.example.org%2F', '203.0.113.5'),
                          (f'https://panel.example.org/login?ticket={T1}&lang=en', None))
-        self.assertIn('no admin page address', join.admin_link(f'OK {T1} -', '203.0.113.5')[1])
-        self.assertEqual(join.admin_link('DENIED', 'x.de'), (None, 'This account has no GM rights on this server.'))
+        self.assertIn('no Server WebUI address', join.admin_link(f'OK {T1} -', '203.0.113.5')[1])
+        self.assertEqual(join.admin_link('DENIED', 'x.de'), (None, 'This account may not use the Server WebUI on this server.'))
         for reply in ('NONE', 'INVALID', None):
-            self.assertEqual(join.admin_link(reply, 'x.de'), (None, 'This server has no admin page.'))
+            self.assertEqual(join.admin_link(reply, 'x.de'), (None, 'This server has no Server WebUI.'))
         self.assertEqual(join.admin_link(f'OK {T1} javascript:alert(1)', 'x.de')[0], None)
 
     def test_language(self):
@@ -638,7 +637,7 @@ class AdminPage(unittest.TestCase):
 
     def test_player_asks_no_ticket(self):
         service = FakeService({f'ROLE {T1}': 'OK player'})
-        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (None, 'This account has no GM rights on this server.', 'player'))
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (None, 'This account may not use the Server WebUI on this server.', 'player'))
         self.assertEqual(service.sent, [f'ROLE {T1}'])
         service = FakeService({f'ROLE {T1}': 'OK gm', f'WEB {T1}': f'OK {T2} -'})
         self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'gm'))
@@ -646,10 +645,13 @@ class AdminPage(unittest.TestCase):
         self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de', 'pt'), (f'https://admin.x.de/login?ticket={T2}&lang=pt', None, 'gm'))
         self.assertIn('saved account', join.admin_page(FakeService({}), {'name': 'Anna', 'token': ''}, 'x.de')[1])
 
-    def test_editor_opens_custom_room_editor(self):
-        # A custom room editor (custom.own) gets the same one-time link; --admin calls it the custom room editor.
+    def test_every_account_opens_server_webui(self):
+        # Every account the server lets on the page (editor, public: any account) gets the one-time link; --admin calls it the Server WebUI.
         service = FakeService({f'ROLE {T1}': 'OK editor', f'WEB {T1}': f'OK {T2} -'})
         self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'editor'))
+        self.assertEqual(service.sent, [f'ROLE {T1}', f'WEB {T1}'])
+        service = FakeService({f'ROLE {T1}': 'OK public', f'WEB {T1}': f'OK {T2} -'})
+        self.assertEqual(join.admin_page(service, {'name': 'Anna', 'token': T1}, 'x.de'), (f'https://admin.x.de/login?ticket={T2}&lang=en', None, 'public'))
         self.assertEqual(service.sent, [f'ROLE {T1}', f'WEB {T1}'])
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -664,7 +666,7 @@ class AdminPage(unittest.TestCase):
                 unittest.mock.patch.object(join, 'system_language', lambda: 'de'), contextlib.redirect_stdout(out):
             self.assertEqual(join.admin_command(options, {'servers': ['x.de']}, opener=lambda url: opened.append(url) or True), 0)
         self.assertEqual(opened, [f'https://admin.x.de/login?ticket={T2}&lang=de'])
-        self.assertIn('Opening the custom room editor for Anna', out.getvalue())
+        self.assertIn('Opening the Server WebUI for Anna', out.getvalue())
 
 
 class AccountMenu(unittest.TestCase):
