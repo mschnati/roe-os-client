@@ -1473,6 +1473,8 @@ class JoinCmdStart(unittest.TestCase):
             self.assertEqual(copies[0].read_bytes(), (base / 'join-roe-os.cmd').read_bytes())
 
 
+# A localconfig.vdf as Steam writes it (tabs, LF), cut down: the game's block without launch
+# options, another game's with some, and a "755790" elsewhere that must stay.
 SAMPLE_VDF = '''"UserLocalConfigStore"
 {
 \t"friends"
