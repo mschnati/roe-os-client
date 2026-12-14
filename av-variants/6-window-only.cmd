@@ -33,7 +33,7 @@ exit /b 1
 # folder (the Ring of Elysium folder, with a DirectX 12 box for its XVersion folder); voice chat;
 # and Play. Under "Advanced": the firewall rules (on, off, reset, show), the account backup
 # (export, import) and the log. Right of the "Advanced" header, for every account the selected
-# server lets use its admin web page (ROLE): "Open Server WebUI" (profile, teams, tournaments, own
+# server lets use its admin web page (ROLE): "Open Server Website" (profile, teams, tournaments, own
 # custom rooms, Weapon Stats; staff tools for GM accounts; the server checks the rights again).
 #
 # In a command prompt it is the console version: join-roe-os.cmd with the arguments below, or typed
@@ -101,7 +101,7 @@ exit /b 1
 # The server can name the oldest version of this script it takes (VERSION); an older one stops
 # before the game starts and says where to get the new one.
 #
-# Server WebUI: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin web
+# Server Website: join-roe-os.cmd admin (with -Server and -Name as for a join) opens the server's admin web
 # page in the browser with a one-time login link (ROLE, then WEB; the server sends the page's address or
 # it is https://admin.<the server's domain>). It serves every account (profile, teams, tournaments, own
 # custom rooms, Weapon Stats), staff get more; an account the server refuses is told so.
@@ -163,7 +163,7 @@ function Get-ErrorMessage($Record) {
     return "$($exception.Message)"
 }
 # Runs one piece of work in the worker and reports it (done: Ok, Result, Message, Details).
-# Event: 'done' for the worker, 'side-done' for the side worker (the Server WebUI).
+# Event: 'done' for the worker, 'side-done' for the side worker (the Server Website).
 function Invoke-Work([string]$Command, [hashtable]$Arguments, [string]$Event = 'done') {
     $done = [pscustomobject]@{ Ok = $true; Result = $null; Message = ''; Details = '' }
     try { $done.Result = & $Command @Arguments }
@@ -195,7 +195,7 @@ function Invoke-StatsJob([string]$Server) {
     $ip = (Resolve-ServerIps (Get-ServerHost $Server))[0]
     return [pscustomobject]@{ Server = $Server; Regions = (Format-Stats (Get-ServerStats $ip (Get-AccountFolder $Server))) }
 }
-# Open Server WebUI, right of Advanced: the login link of the account (Token) in the browser.
+# Open Server Website, right of Advanced: the login link of the account (Token) in the browser.
 function Invoke-AdminJob([string]$Server, [string]$Token, [string]$Language = 'en') {
     $hostName = Get-ServerHost $Server
     $ip = (Resolve-ServerIps $hostName)[0]
@@ -231,7 +231,7 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     }
     return $result
 }
-# Whether the Server WebUI's button shows for an account (Entry) of the server: for every account the
+# Whether the Server Website's button shows for an account (Entry) of the server: for every account the
 # server lets on the page (any role but player and ''; Roles from Invoke-ServerJob of that server).
 function Test-ShowAdmin($Roles, $Entry) {
     return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor', 'public'))
@@ -390,9 +390,9 @@ function Get-GuiLanguages {
   "Export": "Export accounts...",
   "Import": "Import accounts...",
   "Log": "Open log",
-  "Admin": "Open Server WebUI",
+  "Admin": "Open Server Website",
   "BackupHelp": "Export your account keys to use them on another PC. Keep the backup private.",
-  "AdminHelp": "Your profile, teams, tournaments, custom rooms and Weapon Stats in the browser (staff tools for GM accounts).",
+  "AdminHelp": "The server's website: your profile, teams, tournaments, custom rooms and Weapon Stats, logged in (staff tools for GM accounts).",
   "Cancel": "Cancel",
   "Ok": "OK",
   "Address": "Server address (IP or domain)",
@@ -467,9 +467,9 @@ function Get-GuiLanguages {
   "Export": "Eksport\u00e9r konti...",
   "Import": "Import\u00e9r konti...",
   "Log": "\u00c5bn log",
-  "Admin": "\u00c5bn Server WebUI",
+  "Admin": "\u00c5bn server-hjemmesiden",
   "BackupHelp": "Eksport\u00e9r dine konton\u00f8gler for at bruge dem p\u00e5 en anden pc. Hold sikkerhedskopien privat.",
-  "AdminHelp": "Din profil, dine hold, turneringer, brugerdefinerede rum og Weapon Stats i browseren (staff-v\u00e6rkt\u00f8jer for GM-konti).",
+  "AdminHelp": "Serverens hjemmeside: din profil, dine hold, turneringer, brugerdefinerede rum og Weapon Stats, logget ind (staff-v\u00e6rkt\u00f8jer for GM-konti).",
   "Cancel": "Annuller",
   "Ok": "OK",
   "Address": "Serveradresse (IP eller dom\u00e6ne)",
@@ -544,9 +544,9 @@ function Get-GuiLanguages {
   "Export": "Konten exportieren...",
   "Import": "Konten importieren...",
   "Log": "Protokoll \u00f6ffnen",
-  "Admin": "Server WebUI \u00f6ffnen",
+  "Admin": "Server-Website \u00f6ffnen",
   "BackupHelp": "Exportiere deine Kontoschl\u00fcssel f\u00fcr einen anderen PC. Bewahre die Sicherung vertraulich auf.",
-  "AdminHelp": "Dein Profil, Teams, Turniere, eigene R\u00e4ume und Weapon Stats im Browser (Staff-Werkzeuge f\u00fcr GM-Konten).",
+  "AdminHelp": "Die Website des Servers: dein Profil, Teams, Turniere, eigene R\u00e4ume und Weapon Stats, angemeldet (Staff-Werkzeuge f\u00fcr GM-Konten).",
   "Cancel": "Abbrechen",
   "Ok": "OK",
   "Address": "Serveradresse (IP oder Domain)",
@@ -621,9 +621,9 @@ function Get-GuiLanguages {
   "Export": "Exporter les comptes...",
   "Import": "Importer les comptes...",
   "Log": "Ouvrir le journal",
-  "Admin": "Ouvrir Server WebUI",
+  "Admin": "Ouvrir le site du serveur",
   "BackupHelp": "Exportez les cl\u00e9s de vos comptes pour les utiliser sur un autre PC. Gardez cette sauvegarde priv\u00e9e.",
-  "AdminHelp": "Votre profil, vos \u00e9quipes, tournois, salons personnalis\u00e9s et Weapon Stats dans le navigateur (outils du staff pour les comptes GM).",
+  "AdminHelp": "Le site du serveur : votre profil, vos \u00e9quipes, tournois, salons personnalis\u00e9s et Weapon Stats, d\u00e9j\u00e0 connect\u00e9 (outils du staff pour les comptes GM).",
   "Cancel": "Annuler",
   "Ok": "OK",
   "Address": "Adresse du serveur (IP ou domaine)",
@@ -698,9 +698,9 @@ function Get-GuiLanguages {
   "Export": "Exportar cuentas...",
   "Import": "Importar cuentas...",
   "Log": "Abrir registro",
-  "Admin": "Abrir Server WebUI",
+  "Admin": "Abrir el sitio web del servidor",
   "BackupHelp": "Exporta las claves de tus cuentas para usarlas en otro PC. Guarda la copia en privado.",
-  "AdminHelp": "Tu perfil, equipos, torneos, salas personalizadas y Weapon Stats en el navegador (herramientas del staff para cuentas GM).",
+  "AdminHelp": "El sitio web del servidor: tu perfil, equipos, torneos, salas personalizadas y Weapon Stats, con la sesi\u00f3n iniciada (herramientas del staff para cuentas GM).",
   "Cancel": "Cancelar",
   "Ok": "Aceptar",
   "Address": "Direcci\u00f3n del servidor (IP o dominio)",
@@ -775,9 +775,9 @@ function Get-GuiLanguages {
   "Export": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
   "Import": "\u0418\u043c\u043f\u043e\u0440\u0442 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432...",
   "Log": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0436\u0443\u0440\u043d\u0430\u043b",
-  "Admin": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c Server WebUI",
+  "Admin": "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0441\u0430\u0439\u0442 \u0441\u0435\u0440\u0432\u0435\u0440\u0430",
   "BackupHelp": "\u042d\u043a\u0441\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 \u043a\u043b\u044e\u0447\u0438 \u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432, \u0447\u0442\u043e\u0431\u044b \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u0438\u0445 \u043d\u0430 \u0434\u0440\u0443\u0433\u043e\u043c \u041f\u041a. \u041d\u0438\u043a\u043e\u043c\u0443 \u043d\u0435 \u043f\u0435\u0440\u0435\u0434\u0430\u0432\u0430\u0439\u0442\u0435 \u0440\u0435\u0437\u0435\u0440\u0432\u043d\u0443\u044e \u043a\u043e\u043f\u0438\u044e.",
-  "AdminHelp": "\u0412\u0430\u0448 \u043f\u0440\u043e\u0444\u0438\u043b\u044c, \u043a\u043e\u043c\u0430\u043d\u0434\u044b, \u0442\u0443\u0440\u043d\u0438\u0440\u044b, \u0441\u0432\u043e\u0438 \u043a\u043e\u043c\u043d\u0430\u0442\u044b \u0438 Weapon Stats \u0432 \u0431\u0440\u0430\u0443\u0437\u0435\u0440\u0435 (\u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u0430 \u0434\u043b\u044f GM-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432).",
+  "AdminHelp": "\u0421\u0430\u0439\u0442 \u0441\u0435\u0440\u0432\u0435\u0440\u0430: \u0432\u0430\u0448 \u043f\u0440\u043e\u0444\u0438\u043b\u044c, \u043a\u043e\u043c\u0430\u043d\u0434\u044b, \u0442\u0443\u0440\u043d\u0438\u0440\u044b, \u0441\u0432\u043e\u0438 \u043a\u043e\u043c\u043d\u0430\u0442\u044b \u0438 Weapon Stats, \u0441 \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u043d\u044b\u043c \u0432\u0445\u043e\u0434\u043e\u043c (\u0438\u043d\u0441\u0442\u0440\u0443\u043c\u0435\u043d\u0442\u044b \u043f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u0430 \u0434\u043b\u044f GM-\u0430\u043a\u043a\u0430\u0443\u043d\u0442\u043e\u0432).",
   "Cancel": "\u041e\u0442\u043c\u0435\u043d\u0430",
   "Ok": "OK",
   "Address": "\u0410\u0434\u0440\u0435\u0441 \u0441\u0435\u0440\u0432\u0435\u0440\u0430 (IP \u0438\u043b\u0438 \u0434\u043e\u043c\u0435\u043d)",
@@ -852,9 +852,9 @@ function Get-GuiLanguages {
   "Export": "Exportar contas...",
   "Import": "Importar contas...",
   "Log": "Abrir log",
-  "Admin": "Abrir Server WebUI",
+  "Admin": "Abrir o site do servidor",
   "BackupHelp": "Exporte as chaves das suas contas para us\u00e1-las em outro PC. N\u00e3o compartilhe o backup com ningu\u00e9m.",
-  "AdminHelp": "Seu perfil, equipes, torneios, salas personalizadas e Weapon Stats no navegador (ferramentas da staff para contas GM).",
+  "AdminHelp": "O site do servidor: seu perfil, equipes, torneios, salas personalizadas e Weapon Stats, j\u00e1 conectado (ferramentas da staff para contas GM).",
   "Cancel": "Cancelar",
   "Ok": "OK",
   "Address": "Endere\u00e7o do servidor (IP ou dom\u00ednio)",
@@ -1840,7 +1840,7 @@ function Start-Work([string]$Command, [hashtable]$Arguments, [scriptblock]$OnDon
     [void]$gui.Queue.Add([pscustomobject]@{ Command = $Command; Arguments = $Arguments; OnDone = $OnDone })
     Start-NextWork
 }
-# Work next to the worker's (which waits for the game while it runs): the Server WebUI. One at a
+# Work next to the worker's (which waits for the game while it runs): the Server Website. One at a
 # time, in a second runspace made at its first use.
 function Start-SideWork([string]$Command, [hashtable]$Arguments, [scriptblock]$OnDone) {
     if ($gui.SideJob) { return }
@@ -1892,7 +1892,7 @@ function Update-Controls {
     $playing = [bool]$gui.Playing
     foreach ($name in @('ServerBox', 'AddServerButton', 'AccountBox', 'BrowseButton', 'Dx12Box', 'VoiceBox', 'VoiceButton', 'FirewallOnButton', 'FirewallOffButton',
             'FirewallResetButton', 'FirewallShowButton', 'ExportButton', 'ImportButton')) { $gui.C[$name].IsEnabled = -not $playing }
-    # The Server WebUI also while the game runs: it has a worker of its own (Start-SideWork).
+    # The Server Website also while the game runs: it has a worker of its own (Start-SideWork).
     $gui.C.AdminButton.IsEnabled = -not $gui.SideJob
     $gui.C.PlayButton.IsEnabled = -not $playing
     $gui.C.PlayButton.Content = if ($gui.GameRunning) { $gui.Strings.Running } elseif ($playing) { $gui.Strings.Joining } else { $gui.Strings.Play }
@@ -1942,7 +1942,7 @@ function Get-SelectedAccount {
     if ($index -ge 0 -and $index -lt @($gui.Accounts).Count) { return $gui.Accounts[$index] }
     return $null
 }
-# The Server WebUI's button, right of the Advanced header: there for every account the selected
+# The Server Website's button, right of the Advanced header: there for every account the selected
 # server lets on the page (Test-ShowAdmin), the same text and tooltip for every role.
 function Update-AdminButton {
     $roles = if ($gui.RolesServer -and $gui.RolesServer -eq (Get-SelectedServer)) { $gui.Roles } else { $null }
@@ -1953,10 +1953,10 @@ function Open-GuiAdmin {
     $server = Get-SelectedServer
     $entry = Get-SelectedAccount
     if (-not $server -or -not $entry -or -not $entry.token -or $gui.SideJob) { return }
-    Add-Line "Opening the Server WebUI for $($entry.name) ..."
+    Add-Line "Opening the Server Website for $($entry.name) ..."
     Start-SideWork 'Invoke-AdminJob' @{ Server = $server; Token = "$($entry.token)"; Language = "$($gui.Language)" } {
         param($done)
-        if ($done.Ok) { Add-Line "The Server WebUI is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the Server WebUI: $($done.Message)" 'error' }
+        if ($done.Ok) { Add-Line "The Server Website is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the Server Website: $($done.Message)" 'error' }
     }
 }
 function Request-ServerInfo {

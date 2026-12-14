@@ -5,13 +5,15 @@ scripts' (`$joinVersion` in join-roe-os.cmd, `JOIN_VERSION` in join-roe-os.py); 
 one (`roe_server set join-min-version`). The server's own changes are in its repository's
 CHANGELOG.md.
 
-## Unreleased
+## 1.1 (2026-12-14)
 
-- **Open Server WebUI** replaces **Open the admin page** and **Open the custom room editor**: one
+- Version 1.1: a server that names 1.1 as current tells 1.0 launchers a newer one exists (they keep
+  working).
+- **Open Server Website** replaces **Open the admin page** and **Open the custom room editor**: one
   button for every account the server lets on its web page (your profile, teams, tournaments,
   custom rooms and Weapon Stats; staff tools for GM accounts), no longer only for GMs and custom
   room editors. One text and tooltip for every role, in all seven languages. The console's `admin`
-  and join-roe-os.py's `--admin` say "Server WebUI" too. The same in with-steam/join-roe-os.cmd.
+  and join-roe-os.py's `--admin` say "Server Website" too. The same in with-steam/join-roe-os.cmd.
 - The admin page and the custom room editor open in the launcher's language: the login link names
   it (`&lang=` with en, da, de, fr, es, ru or pt). The window uses the language picked in its
   language box, `join-roe-os.cmd admin` the window's saved choice or else Windows' language,

@@ -62,10 +62,10 @@ directly becomes its parent with the box checked. It saves the resulting full fo
 `client` in roe-join.json, the same setting the console asks for, so both agree, and says
 which version is missing when the folder has no `Europa_Client.exe` for the choice.
 
-### Server WebUI (every account)
+### Server Website (every account)
 
 `join-roe-os.cmd admin` (with `-Server` and `-Name` before it, as for a join), `python3 join-roe-os.py --admin`
-(with `--server`, `--name`) and the window's **Open Server WebUI** (right of the Advanced header) open the
+(with `--server`, `--name`) and the window's **Open Server Website** (right of the Advanced header) open the
 server's admin web page in the default browser. It serves every logged-in account (Profile, Teams,
 Tournaments, Weapon Stats, its own custom rooms); staff get their tools too. The script asks the account
 service for the account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor`, `OK public` or `OK player`;
@@ -76,7 +76,7 @@ answer) and then for a one-time web ticket (`WEB <key>`: `OK <ticket> <url>`, 60
 de, fr, es, ru, pt: the window's language, for `join-roe-os.cmd admin` the window's saved choice
 (`ui-language.txt`) else Windows' UI language, for join-roe-os.py the locale (`LC_ALL`,
 `LC_MESSAGES`, `LANG`, `LANGUAGE`), else en. The button has one text and tooltip for every role;
-the console says "Server WebUI". The page is
+the console says "Server Website". The page is
 at the address the server names (`roe_server set admin-url URL`), else at
 `https://admin.<the server's domain>`; a server reached by its IP address without an admin URL,
 one without the page (`NONE`) or an older one (`INVALID`) gets a clear message. The server checks

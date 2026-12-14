@@ -53,7 +53,7 @@
 # --steam-setup [off] (with --server, --name) prints the line and sets (or removes) it in Steam while
 # Steam is closed.
 #
-# Server WebUI: --admin (with --server and --name as for a join) opens the server's admin web page in
+# Server Website: --admin (with --server and --name as for a join) opens the server's admin web page in
 # the browser with a one-time login link, as join-roe-os.cmd admin. It serves every account (profile,
 # teams, tournaments, own custom rooms, Weapon Stats), staff get more.
 #
@@ -94,7 +94,7 @@ from pathlib import Path
 
 # This script's version; the server can ask for a newer one (VERSION). The same number as join-roe-os.cmd's
 # and roe_server's (src/lobby/accounts.hpp kJoinScriptVersion).
-JOIN_VERSION = '1.0'
+JOIN_VERSION = '1.1'
 JOIN_URL = 'https://github.com/mschnati/roe-os-client'
 EXPECTED_SHA = {'2dca9b1e122e21363e14eeeb2372598c773205a907ed8d2b2d54a7229ad6ba18',   # root folder (DX11)
                 'e076dddcab4b48d52b920a84bbee125c8b452900ae90cea2f190f2e3654ff81d'}   # XVersion (DX12)
@@ -1312,7 +1312,7 @@ def parse_arguments(argv):
                         help=f'write every server\'s accounts (their keys!) into one file ({BACKUP_FILE} by default) for another computer')
     backup.add_argument('--import', dest='import_', metavar='FILE', help='merge such a file (also from join-roe-os.cmd export) into this computer')
     parser.add_argument('--admin', action='store_true',
-                        help="open the server's Server WebUI in the browser: profile, teams, tournaments, custom rooms, "
+                        help="open the server's Server Website in the browser: profile, teams, tournaments, custom rooms, "
                              "Weapon Stats, staff tools for GM accounts (with --server and --name as for a join)")
     parser.add_argument('--skip-file-check', action='store_true',
                         help='no check of the game files (the ones other launchers change) before the join')
@@ -1325,7 +1325,7 @@ def parse_arguments(argv):
     return parser.parse_args(argv)
 
 
-# --- The Server WebUI (the server's admin web page, every account) ---------------------------------
+# --- The Server Website (the server's admin web page, every account) ---------------------------------
 def account_role(reply):
     """'admin', 'gm', 'editor', 'public' or 'player' from the answer to ROLE; '' for an unknown key, an
     older server or no answer. An admin is a GM that may also change the server's technical settings; an
@@ -1336,7 +1336,7 @@ def account_role(reply):
 
 
 def domain_host(host):
-    """A domain (not an IP address): its Server WebUI is https://admin.<domain> unless the server names another."""
+    """A domain (not an IP address): its Server Website is https://admin.<domain> unless the server names another."""
     try:
         ipaddress.ip_address(host)
         return False
@@ -1348,14 +1348,14 @@ ADMIN_LANGUAGES = ('en', 'da', 'de', 'fr', 'es', 'ru', 'pt')
 
 
 def admin_language(code):
-    """The Server WebUI's language for a language code or locale ("pt_BR.UTF-8", "de-DE"): one of
+    """The Server Website's language for a language code or locale ("pt_BR.UTF-8", "de-DE"): one of
     ADMIN_LANGUAGES, else en."""
     code = (code or '').strip().lower()[:2]
     return code if code in ADMIN_LANGUAGES else 'en'
 
 
 def system_language(environ=None):
-    """The Server WebUI's language from the system's locale (LC_ALL, LC_MESSAGES, LANG, the first of
+    """The Server Website's language from the system's locale (LC_ALL, LC_MESSAGES, LANG, the first of
     LANGUAGE, then Python's locale), mapped by admin_language."""
     environ = os.environ if environ is None else environ
     for name in ('LC_ALL', 'LC_MESSAGES', 'LANG', 'LANGUAGE'):
@@ -1372,10 +1372,10 @@ def system_language(environ=None):
 
 
 def admin_link(reply, host, lang='en'):
-    """(the Server WebUI's one-time login link in the language lang, None) from the answer to WEB, or
+    """(the Server Website's one-time login link in the language lang, None) from the answer to WEB, or
     (None, why there is none)."""
-    problems = {'DENIED': 'This account may not use the Server WebUI on this server.', 'NONE': 'This server has no Server WebUI.',
-                'INVALID': 'This server has no Server WebUI.', 'LIMIT': 'Too many attempts from this address. Try again in a minute.',
+    problems = {'DENIED': 'This account may not use the Server Website on this server.', 'NONE': 'This server has no Server Website.',
+                'INVALID': 'This server has no Server Website.', 'LIMIT': 'Too many attempts from this address. Try again in a minute.',
                 'BANNED': 'This account or your address is banned on this server.'}
     if not reply or reply in problems:
         return None, problems.get(reply or 'NONE')
@@ -1385,12 +1385,12 @@ def admin_link(reply, host, lang='en'):
     ticket, base = m.groups()
     if base == '-':
         if not domain_host(host):
-            return None, 'This server has no Server WebUI address (its admin can set one: roe_server set admin-url URL).'
+            return None, 'This server has no Server Website address (its admin can set one: roe_server set admin-url URL).'
         base = f'https://admin.{host.lower()}'
     else:
         base = urllib.parse.unquote(base)
         if len(base) > 200 or not re.fullmatch(r'https?://[!-~]+', base):
-            return None, 'The server names no valid Server WebUI address.'
+            return None, 'The server names no valid Server Website address.'
         base = base.rstrip('/')
     return f'{base}/login?ticket={ticket}&lang={admin_language(lang)}', None
 
@@ -1402,7 +1402,7 @@ def admin_page(request, entry, host, lang='en'):
         return None, 'Choose a saved account of this server (one with a key).', ''
     role = account_role(request(f'ROLE {entry["token"]}'))
     if role == 'player':
-        return None, 'This account may not use the Server WebUI on this server.', role
+        return None, 'This account may not use the Server Website on this server.', role
     return *admin_link(request(f'WEB {entry["token"]}'), host, lang), role
 
 
@@ -1678,7 +1678,7 @@ def backup_command(options, settings, root=None, question=ask):
 
 
 def admin_command(options, settings, opener=None):
-    """--admin: the server and the account as for a join, then the browser at the Server WebUI."""
+    """--admin: the server and the account as for a join, then the browser at the Server Website."""
     servers = offered_servers(settings)
     server = choose_server(servers, options.server).strip()
     if not server:
@@ -1697,11 +1697,11 @@ def admin_command(options, settings, opener=None):
     entry = choose_account(accounts, options.name)
     if not entry:
         raise Failure(f'No saved account named {options.name} for this server.' if options.name else
-                      'Choose a saved account: the Server WebUI is for existing accounts.')
+                      'Choose a saved account: the Server Website is for existing accounts.')
     url, problem, _ = admin_page(lambda line: account(ip, 8002, folder, line), entry, host, system_language())
     if problem:
         raise Failure(problem)
-    print(f'Opening the Server WebUI for {entry["name"]} in your browser (the link works once, for one minute).')
+    print(f'Opening the Server Website for {entry["name"]} in your browser (the link works once, for one minute).')
     if opener is None:
         import webbrowser
         opener = webbrowser.open
