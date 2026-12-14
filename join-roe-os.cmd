@@ -2765,6 +2765,9 @@ function Get-GuiThemes {
         'Poimandres'          = '#1B1E28 #E4F0FB #A6ACCD #5DE4C7 #ADD7FF #5DE4C7 #FFFAC2 #D0679D'
         'Oxocarbon'           = '#161616 #F2F4F8 #A2A9B0 #78A9FF #0F62FE #42BE65 #F1C21B #FF8389'
         "Synthwave '84"       = '#262335 #FFFFFF #848BBD #FF7EDB #36F9F6 #72F1B8 #FEDE5D #FE4450'
+        'Material Ocean'      = '#0F111A #A6ACCD #717CB4 #80CBC4 #82AAFF #C3E88D #FFCB6B #F07178'
+        'Glacier'             = '#F4F8FB #1E3448 #56708A #2A78B8 #1F5A99 #2E8B6A #B7791F #C2413B #E6EEF5'
+        'Europa Dusk'         = '#1B2128 #E4E8EC #9AA6B2 #FF8A3D #FF6A1F #6FBF73 #F2B33D #E5534B #252D36'
     }
 }
 # $From with $Amount (0 to 1) of $To, both '#RRGGBB'.
