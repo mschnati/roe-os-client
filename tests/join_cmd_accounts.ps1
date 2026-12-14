@@ -203,3 +203,41 @@ Check 'admin: an editor and any account get the link' ($l.Url -eq "https://admin
 Serve @{ "ROLE $t8" = 'INVALID'; "WEB $t8" = 'INVALID' }
 Check 'admin: an older server' ((Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = $t8 })).Problem -eq 'This server has no Server Website.')
 Check 'admin: no key' ((Request-AdminLink '1.2.3.4' $off 'roe-os.de' ([pscustomobject]@{ name = 'Dora'; token = '' })).Problem -like 'Choose a saved account*')
+
+# A new account (first-login on): Connect-Account names its key; the played account's name and role
+# go to the window at once (event 'account'), then again only when they change (named in the game,
+# saved), no answer keeps them. -Name and the admin command ask for the current names when the given
+# name is not saved (renamed since), not when it is.
+$sync = [hashtable]::Synchronized(@{ Events = New-Object 'System.Collections.Concurrent.ConcurrentQueue[object]' })
+function Get-Events { $list = @(); $item = $null; while ($sync.Events.TryDequeue([ref]$item)) { $list += $item }; return ,$list }
+$made = Join-Path $Base 'made'
+$t9 = '9' * 64
+Serve @{ 'NEW' = "OK $t9 newaccount5678"; "LOGIN2 $t9" = 'OK 96 newaccount5678'; "GMCHAT $t9" = 'OK off' }
+$r = Connect-Account '1.2.3.4' $made (New-Object System.Collections.ArrayList) $null ''
+Check 'new account: its key' ($r.Token -ceq $t9 -and $r.Name -ceq 'newaccount5678' -and $r.Accounts)
+Serve @{ "ROLE $t9" = 'OK public' }
+$p = Send-PlayedAccount '1.2.3.4' $made 'x.example' $t9 'newaccount5678' $null
+$e = Get-Events
+Check 'new account: name and role at once' ($e.Count -eq 1 -and $e[0].Kind -eq 'account' -and $e[0].Data.Token -ceq $t9 -and $e[0].Data.Name -ceq 'newaccount5678' -and
+    $e[0].Data.Role -eq 'public' -and $e[0].Data.Server -eq 'x.example' -and ($global:Sent -join ',') -ceq "ROLE $t9")
+Serve @{ "NAME $t9" = 'OK Cleo'; "ROLE $t9" = 'OK public' }
+$p = Send-PlayedAccount '1.2.3.4' $made 'x.example' $t9 $p.Name $p
+$e = Get-Events
+Check 'new account: named in the game' ($e.Count -eq 1 -and $e[0].Data.Name -ceq 'Cleo' -and $p.Name -ceq 'Cleo' -and (Read-Accounts $made)[0].name -ceq 'Cleo')
+$p = Send-PlayedAccount '1.2.3.4' $made 'x.example' $t9 $p.Name $p
+Serve @{ "NAME $t9" = $null; "ROLE $t9" = $null }
+$p = Send-PlayedAccount '1.2.3.4' $made 'x.example' $t9 $p.Name $p
+Check 'played account: unchanged or no answer sends nothing' ((Get-Events).Count -eq 0 -and $p.Name -ceq 'Cleo' -and $p.Role -eq 'public')
+Serve @{ "NAME $t9" = 'OK Cleo'; "ROLE $t9" = 'OK gm' }
+$p = Send-PlayedAccount '1.2.3.4' $made 'x.example' $t9 $p.Name $p
+$e = Get-Events
+Check 'played account: a new role' ($e.Count -eq 1 -and $e[0].Data.Role -eq 'gm' -and $e[0].Data.Name -ceq 'Cleo')
+$list = Read-Accounts $made
+$list[0].name = 'newaccount5678'
+Save-Accounts $made $list | Out-Null
+Serve @{ "NAME $t9" = 'OK Cleo' }
+Update-SavedNames '1.2.3.4' $made (Read-Accounts $made) 'Cleo'
+Check 'names: a given name not saved asks' ((Read-Accounts $made)[0].name -ceq 'Cleo' -and ($global:Sent -join ',') -ceq "NAME $t9")
+Serve @{ }
+Update-SavedNames '1.2.3.4' $made (Read-Accounts $made) 'cleo'
+Check 'names: a saved given name asks nothing' ($global:Sent.Count -eq 0)

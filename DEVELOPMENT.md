@@ -70,7 +70,9 @@ server's admin web page in the default browser. It serves every logged-in accoun
 Tournaments, Weapon Stats, its own custom rooms); staff get their tools too. The script asks the account
 service for the account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor`, `OK public` or `OK player`;
 `public` is any other account, `player` one whose `view.public` was revoked; the window asks it for every
-saved account when the server is selected and shows the button for every role but `player` and an unknown
+saved account when the server is selected, after each game and when the window is activated again (at most
+once a minute), for the played account right after the login (a new account's button shows at once) and every
+30 s while the game runs with its name, and shows the button for every role but `player` and an unknown
 answer) and then for a one-time web ticket (`WEB <key>`: `OK <ticket> <url>`, 60 s, single use,
 `DENIED` for a `player`) and opens `<page>/login?ticket=<ticket>&lang=<code>`, the code one of en, da,
 de, fr, es, ru, pt: the window's language, for `join-roe-os.cmd admin` the window's saved choice

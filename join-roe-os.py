@@ -1691,14 +1691,19 @@ def admin_command(options, settings, opener=None):
     except OSError:
         raise Failure(f'Cannot resolve {host} to an IPv4 address.')
     folder = CONFIG / 'roe-join' / server_folder_name(server)
-    accounts = [entry for entry in load_accounts(folder) if entry.get('token')]
+    request = lambda line: account(ip, 8002, folder, line)
+    saved = load_accounts(folder)
+    accounts = [entry for entry in saved if entry.get('token')]
     if not accounts:
         raise Failure('No saved account of this server. Join it once first.')
+    # The current names, as for a join (renamed in the game or on the Server Website).
+    if not (options.name and choose_account(accounts, options.name)) and refresh_names(accounts, request):
+        save_accounts(folder, saved)
     entry = choose_account(accounts, options.name)
     if not entry:
         raise Failure(f'No saved account named {options.name} for this server.' if options.name else
                       'Choose a saved account: the Server Website is for existing accounts.')
-    url, problem, _ = admin_page(lambda line: account(ip, 8002, folder, line), entry, host, system_language())
+    url, problem, _ = admin_page(request, entry, host, system_language())
     if problem:
         raise Failure(problem)
     print(f'Opening the Server Website for {entry["name"]} in your browser (the link works once, for one minute).')
@@ -2353,7 +2358,9 @@ def main(argv=None):
             regions = ''
         if regions:
             print(regions)
-        if accounts and not options.name and refresh_names(accounts, request):
+        # The current names (renamed in the game or on the Server Website); with --name only when no saved
+        # account has it.
+        if accounts and not (options.name and choose_account(accounts, options.name)) and refresh_names(accounts, request):
             save_accounts(folder, accounts)
         entry = pick_account()
         uid, name = login(request, lambda name: plain_name(ip, lobby_port, name), folder, accounts, entry, options.name)

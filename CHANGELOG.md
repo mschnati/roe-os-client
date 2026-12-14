@@ -7,6 +7,15 @@ CHANGELOG.md.
 
 ## 1.1 (2026-12-14)
 
+- The window shows a new account at once: right after the login its name is in the account list,
+  selected, and **Open Server Website** appears for it, no restart needed. While the game runs it
+  follows the name you pick in the game's creation screen (or a rename) and a changed role every
+  30 s; after the game, and when you come back to the window (at most once a minute, for example
+  from the Server Website), it asks the server for all names and roles again. The same in
+  with-steam/join-roe-os.cmd.
+- `-Name` (join-roe-os.cmd, also with `admin`) and `--name` (join-roe-os.py, also with `--admin`)
+  find an account renamed since: when no saved account has the name, they ask the server for the
+  current names first.
 - Version 1.1: a server that names 1.1 as current tells 1.0 launchers a newer one exists (they keep
   working).
 - **Open Server Website** replaces **Open the admin page** and **Open the custom room editor**: one

@@ -435,6 +435,23 @@ Check 'play: too old' ($stop -like 'This join-roe-os.cmd is version*Download the
 $global:Replies['VERSION'] = 'OK min=0 current=0'
 $item = $null
 while ($sync.Events.TryDequeue([ref]$item)) { }
+# A new account made by Play: its name and role go to the window right after the login, and again
+# when it is named in the game while it runs (saved); unchanged, nothing more.
+$t3 = 'd' * 64
+$global:Replies = @{ 'INFO' = 'OK players=1 name=Test%20Server'; 'VERSION' = 'OK min=0 current=0'; 'ADDRESSES' = 'OK'; 'STATS' = 'OK';
+    'NEW' = "OK $t3 newaccount5678"; "LOGIN2 $t3" = 'OK 78 newaccount5678'; "ROLE $t3" = 'OK public'; "NAME $t3" = 'OK Cleo' }
+$global:Waits = 0
+function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick) {
+    $process = [pscustomobject]@{}
+    $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($ms) $global:Waits++; $global:Waits -gt 2 }
+    return [pscustomobject]@{ Process = $process; VoiceOn = $false }
+}
+$name = Invoke-PlayJob (Join-Path $Base 'game') '127.0.0.5' '' '' $true $false
+$made = @(); $item = $null
+while ($sync.Events.TryDequeue([ref]$item)) { if ($item.Kind -eq 'account') { $made += $item.Data } }
+Check 'play: a new account shows at once and when named' ($made.Count -eq 2 -and $made[0].Server -eq '127.0.0.5' -and $made[0].Token -ceq $t3 -and $made[0].Name -ceq 'newaccount5678' -and
+    $made[0].Role -eq 'public' -and $made[1].Name -ceq 'Cleo' -and $made[1].Role -eq 'public' -and @(Read-Accounts $folder | Where-Object { $_.token -ceq $t3 })[0].name -ceq 'Cleo' -and $global:Waits -eq 3)
+Save-Accounts $folder ([System.Collections.ArrayList]@([pscustomobject]@{ name = 'Anna'; token = $t1; last_used = 9 }, [pscustomobject]@{ name = 'Ben'; token = $t2; last_used = 8 })) | Out-Null
 
 # Play in the window (dialogs and work replaced): the selected account and game folder go to the
 # play step; the window stays open after the game.
@@ -492,3 +509,50 @@ Check 'voice: active session follows the language switch' ($gui.C.VoiceStatus.Te
 Set-GuiLanguage 'en'
 & $w.OnDone ([pscustomobject]@{ Ok = $true; Result = 'Anna' })
 Check 'game exit: the window stays' (-not $global:Closing -and -not $gui.Playing -and $gui.C.StatusText.Text -eq 'The game has exited.' -and $gui.C.VoiceStatus.Text -eq 'Off')
+# After the game: names and roles again (the creation screen, a rename), the server line kept until then.
+$last = $global:Work[$global:Work.Count - 1]
+Check 'game exit: names and roles again' ($last.Command -eq 'Invoke-ServerJob' -and $last.Arguments.Server -eq '127.0.0.5' -and $gui.C.ServerStats.Text -notlike 'Contacting*')
+# A new account while the game runs (event 'account' from the play step): its name in the list,
+# selected, and the Server Website's button at once; named in the game or a role without the page
+# follows; another server's is ignored. No restart.
+$gui.Playing = $true
+Update-AccountList
+$gui.C.AccountBox.SelectedIndex = $gui.C.AccountBox.Items.Count - 1
+$gui.Roles = @{ $t1 = 'gm' }; $gui.RolesServer = '127.0.0.5'
+Update-AdminButton
+$before = "$($gui.C.AdminButton.Visibility)"
+$list = Read-Accounts $folder
+$list.Insert(0, [pscustomobject]@{ name = 'newaccount5678'; token = $t3; last_used = 99 })
+Save-Accounts $folder $list | Out-Null
+Send-GuiEvent 'account' ([pscustomobject]@{ Server = '127.0.0.5'; Token = $t3; Name = 'newaccount5678'; Role = 'public' })
+Receive-GuiEvents
+Check 'new account: name and button at once' ($before -eq 'Collapsed' -and "$($gui.C.AccountBox.SelectedItem)" -ceq 'newaccount5678' -and (Get-SelectedAccount).token -ceq $t3 -and
+    "$($gui.C.AdminButton.Visibility)" -eq 'Visible' -and $gui.Roles[$t1] -eq 'gm')
+$list[0].name = 'Cleo'
+Save-Accounts $folder $list | Out-Null
+Send-GuiEvent 'account' ([pscustomobject]@{ Server = '127.0.0.5'; Token = $t3; Name = 'Cleo'; Role = 'player' })
+Receive-GuiEvents
+$renamed = @("$($gui.C.AccountBox.SelectedItem)", "$($gui.C.AdminButton.Visibility)")
+Send-GuiEvent 'account' ([pscustomobject]@{ Server = 'b.example'; Token = $t3; Name = 'Other'; Role = 'gm' })
+Receive-GuiEvents
+Check 'new account: named in the game, role, other server' ($renamed[0] -ceq 'Cleo' -and $renamed[1] -eq 'Collapsed' -and "$($gui.C.AdminButton.Visibility)" -eq 'Collapsed' -and
+    @($gui.C.AccountBox.Items) -contains 'Cleo' -and @($gui.C.AccountBox.Items) -notcontains 'newaccount5678')
+$gui.Playing = $false
+# The server's answer keeps the selected account by its key (the list's order changed) and shows a
+# role that changed on the server.
+$list = Read-Accounts $folder
+$list[0].last_used = 1
+Save-Accounts $folder $list | Out-Null
+$contact = [pscustomobject]@{ Info = 'OK players=1'; TooOld = ''; Notice = ''; Name = ''; Regions = 'EU (normal): 1 online, 0 searching, 0 matches' }
+Show-ServerInfo ([pscustomobject]@{ Ok = $true; Result = [pscustomobject]@{ Server = '127.0.0.5'; Contact = $contact; Roles = @{ $t3 = 'editor' } } })
+Check 'server answer: same account, new role' ((Get-SelectedAccount).token -ceq $t3 -and "$($gui.C.AccountBox.SelectedItem)" -ceq 'Cleo' -and
+    $gui.C.AccountBox.SelectedIndex -gt 0 -and "$($gui.C.AdminButton.Visibility)" -eq 'Visible')
+# Back in the window: names and roles again at most once a minute, not while other work waits.
+$global:Work.Clear()
+$gui.InfoAt = [DateTime]::UtcNow.AddMinutes(-2)
+Update-GuiAccounts
+$asked = $global:Work.Count
+Update-GuiAccounts
+[void]$gui.Queue.Add('waiting'); $gui.InfoAt = $null; Update-GuiAccounts; $gui.Queue.Clear()
+Check 'back in the window: names and roles again' ($asked -eq 1 -and $global:Work.Count -eq 1 -and $global:Work[0].Command -eq 'Invoke-ServerJob' -and
+    $gui.C.ServerStats.Text -notlike 'Contacting*')

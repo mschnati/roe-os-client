@@ -668,6 +668,31 @@ class AdminPage(unittest.TestCase):
         self.assertEqual(opened, [f'https://admin.x.de/login?ticket={T2}&lang=de'])
         self.assertIn('Opening the Server Website for Anna', out.getvalue())
 
+    def test_admin_finds_a_renamed_account(self):
+        # A new account named in the game (or renamed since): --admin asks for the current names when
+        # --name is not saved, saves them, and opens the page; a saved --name asks no names.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name) / 'roe-join' / join.server_folder_name('x.de')
+        folder.mkdir(parents=True)
+        (folder / 'accounts.json').write_text(json.dumps({'accounts': [{'name': 'newaccount1234', 'token': T1, 'last_used': 2},
+                                                                      {'name': 'Plain', 'token': '', 'last_used': 1}]}))
+        service = FakeService({f'NAME {T1}': 'OK Cleo', f'ROLE {T1}': 'OK public', f'WEB {T1}': f'OK {T2} -'})
+        opened = []
+
+        def run(name):
+            with unittest.mock.patch.object(join, 'CONFIG', Path(tmp.name)), unittest.mock.patch.object(join, 'account', lambda ip, port, folder, line: service(line)), \
+                    unittest.mock.patch.object(join.socket, 'getaddrinfo', lambda *a: [(0, 0, 0, '', ('203.0.113.5', 0))]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                return join.admin_command(argparse.Namespace(server='x.de', name=name), {'servers': ['x.de']}, opener=lambda url: opened.append(url) or True)
+        self.assertEqual(run('Cleo'), 0)
+        self.assertEqual(service.sent, [f'NAME {T1}', f'ROLE {T1}', f'WEB {T1}'])
+        self.assertEqual([a['name'] for a in json.loads((folder / 'accounts.json').read_text())['accounts']], ['Cleo', 'Plain'])
+        service.sent.clear()
+        self.assertEqual(run('cleo'), 0)
+        self.assertEqual(service.sent, [f'ROLE {T1}', f'WEB {T1}'])
+        self.assertEqual(len(opened), 2)
+
 
 class AccountMenu(unittest.TestCase):
     """The saved accounts of a server: menu, accounts.json, login and new accounts."""
@@ -1026,7 +1051,7 @@ def run_powershell(test, harness, prepare, checks, code=None):
 class JoinCmdAccounts(unittest.TestCase):
     """join-roe-os.cmd's account menu, accounts.json and login against a fake service (through powershell.exe)."""
     def test_functions(self):
-        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 45)
+        run_powershell(self, 'join_cmd_accounts.ps1', lambda base: None, 52)
 
 
 @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')
@@ -1387,7 +1412,7 @@ class JoinGui(unittest.TestCase):
         def prepare(base):
             (base / 'game').mkdir()
             (base / 'valid-voice.dll').write_bytes(fake_dll(b'GetVoiceEngine UI test'))
-        run_powershell(self, 'join_gui.ps1', prepare, 64)
+        run_powershell(self, 'join_gui.ps1', prepare, 70)
 
 
 @unittest.skipUnless(shutil.which('cmd.exe') and shutil.which('wslpath'), 'needs cmd.exe (WSL)')

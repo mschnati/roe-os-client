@@ -1409,6 +1409,12 @@ function Update-AccountNames([string]$Ip, [string]$Folder, $Accounts) {
     }
     return $changed
 }
+# Before the account menu or -Name: the current names (renamed in the game or on the Server Website),
+# saved; with a Name only when no saved account has it (renamed since).
+function Update-SavedNames([string]$Ip, [string]$Folder, $Accounts, [string]$Name) {
+    if (-not $Accounts.Count -or ($Name -and (Select-Account $Accounts $Name))) { return }
+    if (Update-AccountNames $Ip $Folder $Accounts) { Save-Accounts $Folder $Accounts | Out-Null }
+}
 function Stop-Refused([string]$Reply, [string]$Name) {
     if ($Reply -eq 'LIMIT') { throw 'Too many attempts from this address. Try again in a few minutes.' }
     if ($Reply -eq 'BANNED') {
@@ -1679,15 +1685,15 @@ function Register-LobbyName([string]$Ip, [string]$Name) {
 # Logs in with Entry (Select-Account's answer; $null: a new account, named Name if given). Servers
 # with accounts hand out a one-time ticket that the game passes on as its -uid; a server without an
 # account service gets the name on the lobby port (Register-LobbyName). Returns Uid ('1' without
-# accounts), Name (the account's current name), Accounts (the server has an account service) and
-# Chat (a GM account: the in-game chat marker, Test-GameChat).
+# accounts), Name (the account's current name), Token (its key, '' without accounts), Accounts (the
+# server has an account service) and Chat (a GM account: the in-game chat marker, Test-GameChat).
 function Connect-Account([string]$Ip, [string]$Folder, $Accounts, $Entry, [string]$Name) {
     $login = Invoke-Login $Ip $Folder $Accounts $Entry $Name
     $service = $null -ne $login.Uid
     if (-not $service) { Register-LobbyName $Ip $login.Name }
     $uid = if ($service) { $login.Uid } else { '1' }
     $chat = $service -and (Test-GameChat $Ip $Folder $login.Token)
-    return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Accounts = $service; Chat = $chat }
+    return [pscustomobject]@{ Uid = $uid; Name = $login.Name; Token = "$($login.Token)"; Accounts = $service; Chat = $chat }
 }
 # Whether the account (Token) gets the in-game chat marker: the server answers GMCHAT with OK on
 # only for gm, moderator, admin and the owner. Anything else (OK off, an older server's INVALID,
@@ -2410,6 +2416,30 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
 function Test-ShowAdmin($Roles, $Entry) {
     return [bool]($Roles -and $Entry -and $Entry.token -and $Roles[$Entry.token] -in @('gm', 'admin', 'editor', 'public'))
 }
+# The played account for the window (event 'account', Show-GuiAccount): Server, Token, Name and Role
+# (ROLE). Right after the login (Last: none), so a new account and its Server Website button show
+# without a restart, then while the game runs with its name again (NAME: named or renamed in the
+# game, saved) and only when name or role changed. No answer keeps the last ones. Returns the state.
+function Send-PlayedAccount([string]$Ip, [string]$Folder, [string]$Server, [string]$Token, [string]$Name, $Last) {
+    $now = [pscustomobject]@{ Server = $Server; Token = $Token; Name = $Name; Role = '' }
+    if ($Last) { $now.Name = $Last.Name; $now.Role = $Last.Role }
+    if ($Last) {
+        $reply = $null
+        try { $reply = Invoke-Account $Ip $Folder "NAME $Token" } catch { }
+        if ($reply -like 'OK ?*') { $now.Name = $reply.Substring(3) }
+    }
+    $reply = $null
+    try { $reply = Invoke-Account $Ip $Folder "ROLE $Token" } catch { }
+    if ($null -ne $reply) { $now.Role = Get-AccountRole $reply }
+    if ($Last -and $now.Name -ceq $Last.Name -and $now.Role -ceq $Last.Role) { return $Last }
+    if ($Last -and $now.Name -cne $Last.Name) {
+        $accounts = Read-Accounts $Folder
+        $entry = @($accounts | Where-Object { $_.token -ceq $Token })[0]
+        if ($entry) { $entry.name = $now.Name; Save-Accounts $Folder $accounts | Out-Null }
+    }
+    Send-GuiEvent 'account' $now
+    return $now
+}
 # Play: the same steps as the console's main part, with the window's answers. Token and AccountName:
 # the saved account (New: a new one); UseVoice false: no voice chat this time; Extra: started by
 # Steam, what follows Steam's own arguments. Returns once the game has exited and the original
@@ -2451,6 +2481,8 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
     }
     $login = Connect-Account $serverIp $folder $accounts $entry ''
     & $save
+    $played = $null
+    if ($login.Accounts -and $login.Token) { $played = Send-PlayedAccount $serverIp $folder $Server $login.Token $login.Name $null }
     if ($login.Accounts) {
         $info = $null
         try { $info = Invoke-Account $serverIp $folder 'INFO' } catch { }
@@ -2461,7 +2493,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
     $game = Start-Game $client $login.Uid $serverIp $voicePick @($Extra) -Chat $login.Chat
     Send-GuiEvent 'game' $game.VoiceOn
     try {
-        # While the game runs: the server's numbers every 30 s.
+        # While the game runs: the server's numbers and the played account's name and role every 30 s.
         while (-not $game.Process.WaitForExit(30000)) {
             if (-not $login.Accounts) { continue }
             $info = $null
@@ -2469,6 +2501,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
             $stats = $null
             try { $stats = Get-ServerStats $serverIp $folder } catch { }
             if ($info -match '^OK ') { Send-GuiEvent 'stats' ("[{0:HH:mm}] {1}" -f (Get-Date), ((Format-ServerNow $info $stats) -replace ' \| ', "`n")) }
+            if ($played) { $played = Send-PlayedAccount $serverIp $folder $Server $login.Token $played.Name $played }
         }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
@@ -4094,6 +4127,7 @@ function Receive-GuiEvents {
                     }
                     Set-Text $gui.C.VoiceNote ''
                 }
+                'account' { Show-GuiAccount $item.Data }
                 'done' { Complete-Work $item.Data }
                 'side-done' { Complete-SideWork $item.Data }
             }
@@ -4207,8 +4241,9 @@ function Update-ServerList([string]$Select) {
     }
     Update-AccountList
 }
-# The accounts of the selected server, the most recent first, and "Create a new account".
-function Update-AccountList {
+# The accounts of the selected server, the most recent first, and "Create a new account"; the one with
+# the key Token selected, else the first.
+function Update-AccountList([string]$Token = '') {
     $gui.Updating = $true
     try {
         $server = Get-SelectedServer
@@ -4217,7 +4252,9 @@ function Update-AccountList {
         $box.Items.Clear()
         foreach ($account in $gui.Accounts) { [void]$box.Items.Add($account.name) }
         [void]$box.Items.Add($gui.Strings.NewAccount)
-        $box.SelectedIndex = 0
+        $index = 0
+        if ($Token) { for ($i = 0; $i -lt $gui.Accounts.Count; $i++) { if ($gui.Accounts[$i].token -ceq $Token) { $index = $i; break } } }
+        $box.SelectedIndex = $index
     } finally {
         $gui.Updating = $false
     }
@@ -4236,6 +4273,14 @@ function Update-AdminButton {
     $show = Test-ShowAdmin $roles (Get-SelectedAccount)
     $gui.C.AdminButton.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }
 }
+# The played account from the play step (Send-PlayedAccount): the list read again with it selected
+# and its role for the Server Website's button, no restart needed.
+function Show-GuiAccount($Account) {
+    if (-not $Account -or $Account.Server -ne (Get-SelectedServer)) { return }
+    if ($gui.RolesServer -ne $Account.Server -or $null -eq $gui.Roles) { $gui.Roles = @{}; $gui.RolesServer = $Account.Server }
+    if ($Account.Role) { $gui.Roles[$Account.Token] = $Account.Role } else { $gui.Roles.Remove($Account.Token) }
+    Update-AccountList $Account.Token
+}
 function Open-GuiAdmin {
     $server = Get-SelectedServer
     $entry = Get-SelectedAccount
@@ -4246,10 +4291,13 @@ function Open-GuiAdmin {
         if ($done.Ok) { Add-Line "The Server Website is open in your browser (its login link works once, for one minute)." } else { Add-Line "Could not open the Server Website: $($done.Message)" 'error' }
     }
 }
-function Request-ServerInfo {
+# The selected server's line, its accounts' names and roles (Invoke-ServerJob); Quiet keeps the server
+# line until the answer.
+function Request-ServerInfo([switch]$Quiet) {
     $server = Get-SelectedServer
     if (-not $server) { Set-GuiServerStatus 'Add the server the host gave you: Add server... (its IP address or domain).' 'muted'; return }
-    Set-GuiServerStatus "Contacting $server ..." 'muted'
+    $gui.InfoAt = [DateTime]::UtcNow
+    if (-not $Quiet) { Set-GuiServerStatus "Contacting $server ..." 'muted' }
     Start-Work 'Invoke-ServerJob' @{ Server = $server } { param($done) Show-ServerInfo $done }
 }
 function Show-ServerInfo($Done) {
@@ -4268,11 +4316,19 @@ function Show-ServerInfo($Done) {
     $line = Get-ServerInfoText $contact
     Set-GuiServerStatus $line.Text $line.Level
     if (-not $gui.Playing) {
+        $selected = Get-SelectedAccount
         $index = $gui.C.AccountBox.SelectedIndex
-        Update-AccountList
-        if ($index -lt $gui.C.AccountBox.Items.Count) { $gui.C.AccountBox.SelectedIndex = $index }
+        Update-AccountList "$($selected.token)"
+        if (-not $selected.token -and $index -lt $gui.C.AccountBox.Items.Count) { $gui.C.AccountBox.SelectedIndex = $index }
     }
     Update-AdminButton
+}
+# Back in the window (from the Server Website, where a name or a role may have changed): names and roles
+# again (Request-ServerInfo), at most once a minute, not while a game is joined or other work waits.
+function Update-GuiAccounts {
+    if ($gui.Playing -or $gui.Job -or $gui.Queue.Count -or -not (Get-SelectedServer)) { return }
+    if ($gui.InfoAt -and ([DateTime]::UtcNow - $gui.InfoAt).TotalSeconds -lt 60) { return }
+    Request-ServerInfo -Quiet
 }
 # While the window is open (Start-Gui's timer): the region table of the selected server again, from a
 # server that answered STATS, only while the worker has nothing else to do and no game is joined or
@@ -4452,6 +4508,7 @@ function Start-Play {
         if ($gui.SteamGame) { Set-Text $gui.C.SteamBarText 'Started by Steam: press Play to try again.' }
         if ($done.Ok) { Add-Line 'The game has exited.' info GameExited } else { Add-Line "Could not join: $($done.Message)" error JoinFailed @($done.Message) }
         Update-ServerList (Get-SelectedServer)
+        Request-ServerInfo -Quiet
         Update-FirewallText
         Update-Voice
     }
@@ -4719,7 +4776,7 @@ function Start-Gui([string]$Code) {
     $gui.Queue = New-Object Collections.ArrayList
     $gui.Job = $null; $gui.Playing = $false; $gui.GameRunning = $false; $gui.Updating = $false; $gui.Draining = $false
     $gui.SideJob = $null; $gui.SideWorker = $null; $gui.Code = $Code
-    $gui.Roles = $null; $gui.RolesServer = ''
+    $gui.Roles = $null; $gui.RolesServer = ''; $gui.InfoAt = $null
     $gui.SteamState = ''; $gui.SteamBusy = $false; $gui.SteamClosed = $false; $gui.SteamOff = $false; $gui.CountdownTimer = $null
     # Started by Steam (launch option "<join-roe-os.cmd>" --window %command%): its command line follows --window.
     $gui.SteamGame = Find-WindowSteamGame "$env:ROE_JOIN_ARGS"
@@ -4754,8 +4811,8 @@ function Start-Gui([string]$Code) {
     Add-Handler $gui.C.Dx12Box 'Click' { if (-not $gui.Updating) { Set-GuiDx12 } }
     Add-Handler $gui.C.VoiceBox 'Click' { Update-Settings @{ voice = [bool]$gui.C.VoiceBox.IsChecked }; Update-Voice }
     Add-Handler $gui.C.VoiceButton 'Click' { Select-VoiceFolder }
-    # Refresh after the player returns from downloading or moving the DLL.
-    Add-Handler $window 'Activated' { if ($gui.Window.IsLoaded -and -not $gui.Playing) { Update-Voice } }
+    # Refresh after the player returns from downloading or moving the DLL, or from the Server Website.
+    Add-Handler $window 'Activated' { if ($gui.Window.IsLoaded -and -not $gui.Playing) { Update-Voice; Update-GuiAccounts } }
     Add-Handler $gui.C.PlayButton 'Click' { Start-Play }
     Add-Handler $gui.C.DetailsButton 'Checked' { Show-GuiDetails }
     Add-Handler $gui.C.FirewallOnButton 'Click' { Set-GuiFirewall 'on' }
@@ -4910,8 +4967,10 @@ try {
         $hostName = Get-ServerHost $server
         $serverIp = (Resolve-ServerIps $hostName)[0]
         $folder = Get-AccountFolder $server
+        $saved = Read-Accounts $folder
+        Update-SavedNames $serverIp $folder $saved $givenName
         $keyed = New-Object Collections.ArrayList
-        foreach ($a in (Read-Accounts $folder)) { if ($a.token) { [void]$keyed.Add($a) } }
+        foreach ($a in $saved) { if ($a.token) { [void]$keyed.Add($a) } }
         if (-not $keyed.Count) { throw 'No saved account of this server. Join it once first.' }
         $entry = Select-Account $keyed $givenName
         if (-not $entry) { throw $(if ($givenName) { "No saved account named $givenName for this server." } else { 'Choose a saved account: the Server Website is for existing accounts.' }) }
@@ -4999,7 +5058,7 @@ try {
 
     # 4. Log in.
     $accountList = Read-Accounts $folder
-    if ($accountList.Count -and -not $givenName -and (Update-AccountNames $serverIp $folder $accountList)) { Save-Accounts $folder $accountList | Out-Null }
+    Update-SavedNames $serverIp $folder $accountList $givenName
     if ($steamGame -and -not $givenName) {
         $steamPick = Get-SteamAccount $settings $server $accountList
         if (-not $steamPick.Found) { Write-Host 'The account join-roe-os.cmd steam-setup saved for Steam starts is no longer there. Choose one:' }
