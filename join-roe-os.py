@@ -2090,6 +2090,40 @@ def file_check_path():
     return CONFIG / 'roe-join' / 'file-check.json'
 
 
+# Files changed on purpose, listed by a local tool in ~/.config/roe-join/file-check-accepted.json
+# ({"files": [{"path", "size", "sha256"}]}, path below the Ring of Elysium folder): a file with an entry's
+# size and SHA-256 counts as original. Nothing here writes it; none or a broken one: no entries.
+def accepted_files_path():
+    return CONFIG / 'roe-join' / 'file-check-accepted.json'
+
+
+def read_accepted_files(path=None):
+    """The accepted entries as (path with / in lower case, size, sha256 in lower case)."""
+    try:
+        entries = json.loads(Path(path or accepted_files_path()).read_text(encoding='utf-8-sig'))['files']
+        if not isinstance(entries, list):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    accepted = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        relative, size, digest = entry.get('path'), entry.get('size'), entry.get('sha256')
+        if (isinstance(relative, str) and relative and isinstance(size, int) and size >= 0
+                and isinstance(digest, str) and re.fullmatch('[0-9a-fA-F]{64}', digest)):
+            accepted.append((relative.replace('\\', '/').strip('/').lower(), size, digest.lower()))
+    return accepted
+
+
+def is_accepted(relative, path, cache, accepted):
+    """Whether the file path at relative (below the Ring of Elysium folder) is in the accepted list."""
+    key = relative.lower()
+    size = path.stat().st_size
+    return any(entry_path == key and entry_size == size and cached_sha(path, cache) == digest
+               for entry_path, entry_size, digest in accepted)
+
+
 def names_in(folder):
     """The file names of a folder by their lower case (the install's names on a case-sensitive file system)."""
     try:
@@ -2130,7 +2164,7 @@ def game_base(client):
     return client.parent if client.name.lower() == 'xversion' else client
 
 
-def changed_game_files(client, backups, cache_file=None, write=True):
+def changed_game_files(client, backups, cache_file=None, write=True, accepted_file=None):
     """What differs from the original install for the game folder client: 'X changed', 'X missing' and 'X added',
     X below the Ring of Elysium folder. Empty when all is original."""
     client = Path(client)
@@ -2144,12 +2178,13 @@ def changed_game_files(client, backups, cache_file=None, write=True):
     except (OSError, ValueError, KeyError, TypeError):
         files = {}
     cache = {'files': files, 'changed': False}
+    accepted = read_accepted_files(accepted_file)
     found = []
     for relative, size, digest in ORIGINAL_FILES:
         path = find_file(base, relative)
         if path is None:
             found.append(f'{relative} missing')
-        elif path.stat().st_size != size or cached_sha(path, cache) != digest:
+        elif (path.stat().st_size != size or cached_sha(path, cache) != digest) and not is_accepted(relative, path, cache, accepted):
             found.append(f'{relative} changed')
     dll = find_file(client, VOICE_FILE)
     if dll is None:
@@ -2160,7 +2195,8 @@ def changed_game_files(client, backups, cache_file=None, write=True):
         except (OSError, ValueError):
             record = {}
         digest = cached_sha(dll, cache)
-        if digest not in ORIGINAL_VOICE_SHA and not (isinstance(record, dict) and digest == record.get('installed')):
+        if (digest not in ORIGINAL_VOICE_SHA and not (isinstance(record, dict) and digest == record.get('installed'))
+                and not is_accepted(f'{own}{VOICE_FILE}', dll, cache, accepted)):
             found.append(f'{own}{VOICE_FILE} changed')
     for folder, prefix in ((client, own), (base, '')) if own else ((base, ''),):
         names = names_in(folder)
@@ -2187,13 +2223,13 @@ def game_files_text(found, client):
     return lines
 
 
-def confirm_game_files(client, backups, skip=False, dry_run=False, question=ask, cache_file=None):
+def confirm_game_files(client, backups, skip=False, dry_run=False, question=ask, cache_file=None, accepted_file=None):
     """Before a join: when the game files are not the original ones, says so and asks whether to start anyway
     (no: Failure). True when they are original (or the check is skipped)."""
     if skip:
         print('Game file check skipped (--skip-file-check).')
         return True
-    found = changed_game_files(client, backups, cache_file, write=not dry_run)
+    found = changed_game_files(client, backups, cache_file, write=not dry_run, accepted_file=accepted_file)
     if not found:
         return True
     for line in game_files_text(found, client):

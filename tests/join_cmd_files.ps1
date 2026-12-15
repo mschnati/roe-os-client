@@ -23,6 +23,7 @@ $voiceFile = 'GCloudVoice.dll'
 $voiceBackups = Join-Path $Base 'backups'
 $verifyHint = 'Steam: verify'
 $fileCheckPath = Join-Path $Base 'appdata\file-check.json'
+$acceptedFilesPath = Join-Path $Base 'appdata\file-check-accepted.json'
 $game = Join-Path $Base 'game'
 $xversion = Join-Path $game 'XVersion'
 $global:Answers = New-Object System.Collections.Queue
@@ -82,6 +83,31 @@ Check 'appended' ((@(Changed) -join '|') -eq 'SFC\Common.sfc changed' -and [int6
 Move-Item -LiteralPath (Join-Path $game 'data_dyn.sfc') -Destination (Join-Path $Base 'data_dyn.sfc')
 Check 'missing' ((@(Changed) -join '|') -eq 'data_dyn.sfc missing')
 Move-Item -LiteralPath (Join-Path $Base 'data_dyn.sfc') -Destination (Join-Path $game 'data_dyn.sfc')
+
+# Files changed on purpose, listed in the accept list (path below the Ring of Elysium folder, size, SHA-256).
+[IO.File]::WriteAllBytes($common, $keep + [byte[]](1, 2, 3))
+$xvoice = Join-Path $xversion $voiceFile
+$xvoiceKeep = [IO.File]::ReadAllBytes($xvoice)
+[IO.File]::WriteAllBytes($xvoice, [Text.Encoding]::ASCII.GetBytes('another voice dll'))
+function Entry([string]$Rel, [string]$Path) { [pscustomobject]@{ path = $Rel; size = (Get-Item -LiteralPath $Path).Length; sha256 = (Get-Sha256 $Path).ToUpperInvariant() } }
+Check 'accepted: none' ((@(Get-ChangedGameFiles $xversion) -join '|') -eq 'SFC\Common.sfc changed|XVersion\GCloudVoice.dll changed')
+[pscustomobject]@{ files = @((Entry 'sfc/common.SFC' $common), (Entry 'XVersion\GCloudVoice.dll' $xvoice), 'junk', [pscustomobject]@{ path = 'SFC\UI.sfc' }) } |
+    ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $acceptedFilesPath -Encoding UTF8
+Check 'accepted: listed' (@(Get-ChangedGameFiles $xversion).Count -eq 0 -and (Changed).Count -eq 0)
+[IO.File]::WriteAllBytes($common, $keep + [byte[]](1, 2, 4))
+Check 'accepted: other content' ((@(Changed) -join '|') -eq 'SFC\Common.sfc changed')
+[IO.File]::WriteAllBytes($common, $keep)
+[pscustomobject]@{ files = @(Entry 'SFC\UI.sfc' $xvoice) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $acceptedFilesPath -Encoding UTF8
+Check 'accepted: only for its path' ((@(Get-ChangedGameFiles $xversion) -join '|') -eq 'XVersion\GCloudVoice.dll changed')
+$broken = $true
+foreach ($text in @('not json', '[]', '{"files": {}}')) {
+    Set-Content -LiteralPath $acceptedFilesPath -Value $text -NoNewline
+    $broken = $broken -and ((@(Get-ChangedGameFiles $xversion) -join '|') -eq 'XVersion\GCloudVoice.dll changed')
+}
+Check 'accepted: broken lists, never written' ($broken -and (Get-Content -LiteralPath $acceptedFilesPath -Raw) -eq '{"files": {}}')
+Remove-Item -LiteralPath $acceptedFilesPath
+Check 'accepted: no list' ((@(Get-ChangedGameFiles $xversion) -join '|') -eq 'XVersion\GCloudVoice.dll changed')
+[IO.File]::WriteAllBytes($xvoice, $xvoiceKeep)
 
 # Added files: a proxy DLL and the overlay archive; folders of other tools are no problem.
 Set-Content -LiteralPath (Join-Path $game 'dinput8.dll') -Value 'proxy'

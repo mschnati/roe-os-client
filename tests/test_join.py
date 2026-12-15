@@ -1269,6 +1269,7 @@ class GameFiles(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.game = fake_install(self.base)
         self.cache = self.base / 'config/file-check.json'
+        self.accepted = self.base / 'config/file-check-accepted.json'
         self.backups = self.base / 'backups'
         saved = (join.ORIGINAL_FILES, join.ORIGINAL_VOICE_SHA)
         self.addCleanup(lambda: (setattr(join, 'ORIGINAL_FILES', saved[0]), setattr(join, 'ORIGINAL_VOICE_SHA', saved[1])))
@@ -1278,7 +1279,7 @@ class GameFiles(unittest.TestCase):
         join.ORIGINAL_VOICE_SHA = {join.sha256(self.game / 'GCloudVoice.dll'), join.sha256(self.game / 'XVersion/GCloudVoice.dll')}
 
     def changed(self, client=None, write=True):
-        return join.changed_game_files(client or self.game, self.backups, self.cache, write)
+        return join.changed_game_files(client or self.game, self.backups, self.cache, write, self.accepted)
 
     def test_lists(self):
         real = importlib.util.module_from_spec(spec)   # the real lists, not the test's
@@ -1345,6 +1346,30 @@ class GameFiles(unittest.TestCase):
         self.assertIn('(a changed, b changed, c changed, d missing, and 2 more)', many[0])
         self.assertEqual(len(join.game_files_text(['x.dll added'], self.game)), 3)   # nothing to verify
 
+    def test_accepted(self):
+        # Files changed on purpose, listed in the accept list (path below the Ring of Elysium folder, size, SHA-256).
+        common = self.game / 'SFC/Common.sfc'
+        common.write_text('common archive and a block')
+        voice = self.game / 'XVersion/GCloudVoice.dll'
+        voice.write_bytes(fake_dll(b'GetVoiceEngine another'))
+        both = ['SFC/Common.sfc changed', 'XVersion/GCloudVoice.dll changed']
+        self.assertEqual(self.changed(self.game / 'XVersion'), both)   # none
+        entry = lambda rel, path: {'path': rel, 'size': path.stat().st_size, 'sha256': join.sha256(path).upper()}
+        self.accepted.write_bytes(b'\xef\xbb\xbf' + json.dumps({'files': [entry('sfc\\common.SFC', common), entry('XVersion\\GCloudVoice.dll', voice),
+                                                                     'junk', {'path': 'SFC/UI.sfc'}]}).encode())
+        self.assertEqual(self.changed(self.game / 'XVersion'), [])   # Windows paths, other case, a BOM, bad entries left out
+        self.assertEqual(self.changed(), [])
+        self.assertEqual(join.read_accepted_files(self.accepted)[0], ('sfc/common.sfc', common.stat().st_size, join.sha256(common)))
+        common.write_text('common archive and another block')   # other content: changed again
+        self.assertEqual(self.changed(), ['SFC/Common.sfc changed'])
+        common.write_text('common archive')   # the original stays original
+        self.accepted.write_text(json.dumps({'files': [entry('SFC/UI.sfc', voice)]}))   # another file's hash: not for this path
+        self.assertEqual(self.changed(self.game / 'XVersion'), ['XVersion/GCloudVoice.dll changed'])
+        for broken in ('not json', '[]', '{"files": {}}'):
+            self.accepted.write_text(broken)
+            self.assertEqual(self.changed(self.game / 'XVersion'), ['XVersion/GCloudVoice.dll changed'])
+        self.assertEqual(self.accepted.read_text(), '{"files": {}}')   # never written
+
     def test_case(self):
         # A copy on a case-sensitive file system with other cases than the depot's.
         (self.game / 'SFC').rename(self.game / 'sfc')
@@ -1379,7 +1404,7 @@ class GameFiles(unittest.TestCase):
 
     def test_confirm(self):
         out = io.StringIO()
-        confirm = lambda **kw: join.confirm_game_files(self.game, self.backups, cache_file=self.cache, **kw)
+        confirm = lambda **kw: join.confirm_game_files(self.game, self.backups, cache_file=self.cache, accepted_file=self.accepted, **kw)
         with contextlib.redirect_stdout(out):
             self.assertTrue(confirm(question=Answers()))
             (self.game / 'SFC/UI.sfc').write_text('patched')
@@ -1402,7 +1427,7 @@ class GameFiles(unittest.TestCase):
 class JoinCmdFiles(unittest.TestCase):
     """join-roe-os.cmd's game file check: original, changed, missing and added files, XVersion, the cache and the question."""
     def test_functions(self):
-        run_powershell(self, 'join_cmd_files.ps1', fake_install, 26)
+        run_powershell(self, 'join_cmd_files.ps1', fake_install, 32)
 
 
 @unittest.skipUnless(shutil.which('powershell.exe') and shutil.which('wslpath'), 'needs powershell.exe (WSL)')

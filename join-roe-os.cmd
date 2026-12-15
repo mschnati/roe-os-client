@@ -959,6 +959,30 @@ $addedFiles = @('data_exp.vfs', 'dinput8.dll', 'dinput.dll', 'version.dll', 'win
     'dxgi.dll', 'd3d9.dll', 'd3d10.dll', 'd3d11.dll', 'd3d12.dll', 'ddraw.dll', 'dsound.dll', 'xinput1_3.dll', 'xinput1_4.dll',
     'xinput9_1_0.dll', 'opengl32.dll', 'iphlpapi.dll', 'ws2_32.dll', 'wsock32.dll', 'hid.dll', 'msimg32.dll')
 $fileCheckPath = Join-Path $joinRoot 'file-check.json'
+# Files changed on purpose, listed by a local tool in %APPDATA%\roe-join\file-check-accepted.json
+# ({ files: [{ path, size, sha256 }] }, path below the Ring of Elysium folder): a file with an
+# entry's size and SHA-256 counts as original. Nothing here writes it; none or a broken one: no entries.
+$acceptedFilesPath = Join-Path $joinRoot 'file-check-accepted.json'
+function Read-AcceptedFiles {
+    $accepted = New-Object Collections.ArrayList
+    try {
+        $read = Get-Content -LiteralPath $acceptedFilesPath -Raw | ConvertFrom-Json
+        foreach ($e in @($read.files)) {
+            if ("$($e.path)" -and [int64]$e.size -ge 0 -and "$($e.sha256)" -match '^[0-9a-fA-F]{64}$') {
+                [void]$accepted.Add(@{ Path = ("$($e.path)" -replace '/', '\').TrimStart('\').ToLowerInvariant(); Size = [int64]$e.size; Sha = "$($e.sha256)".ToLowerInvariant() })
+            }
+        }
+    } catch { }
+    return ,$accepted
+}
+# Whether the file Info at Relative (below the Ring of Elysium folder) is in the Accepted list.
+function Test-AcceptedFile([string]$Relative, [IO.FileInfo]$Info, $Cache, $Accepted) {
+    $key = $Relative.ToLowerInvariant()
+    foreach ($entry in @($Accepted | Where-Object { $_.Path -eq $key -and $_.Size -eq $Info.Length })) {
+        if ((Get-CachedSha $Info $Cache) -eq $entry.Sha) { return $true }
+    }
+    return $false
+}
 function Read-FileCheckCache {
     $cache = @{ Files = @{}; Changed = $false }
     try {
@@ -997,18 +1021,22 @@ function Get-ChangedGameFiles([string]$Client) {
     $base = Get-GameBase $Client
     $own = if ($base -ne $Client.TrimEnd('\', '/')) { 'XVersion\' } else { '' }
     $cache = Read-FileCheckCache
+    $accepted = Read-AcceptedFiles
     $found = New-Object Collections.ArrayList
     foreach ($file in $originalFiles) {
         $info = New-Object IO.FileInfo (Join-Path $base $file.Path)
         if (-not $info.Exists) { [void]$found.Add("$($file.Path) missing") }
-        elseif ($info.Length -ne $file.Size -or (Get-CachedSha $info $cache) -ne $file.Sha) { [void]$found.Add("$($file.Path) changed") }
+        elseif (($info.Length -ne $file.Size -or (Get-CachedSha $info $cache) -ne $file.Sha) -and -not (Test-AcceptedFile $file.Path $info $cache $accepted)) {
+            [void]$found.Add("$($file.Path) changed")
+        }
     }
     $info = New-Object IO.FileInfo (Join-Path $Client $voiceFile)
     if (-not $info.Exists) { [void]$found.Add("$own$voiceFile missing") }
     else {
         $sha = Get-CachedSha $info $cache
         $record = Read-VoiceRecord (Get-VoiceBackupFolder $Client)
-        if ($originalVoiceSha -notcontains $sha -and -not ($record -and $sha -eq "$($record.installed)")) { [void]$found.Add("$own$voiceFile changed") }
+        if ($originalVoiceSha -notcontains $sha -and -not ($record -and $sha -eq "$($record.installed)") -and
+            -not (Test-AcceptedFile "$own$voiceFile" $info $cache $accepted)) { [void]$found.Add("$own$voiceFile changed") }
     }
     foreach ($folder in @(@($Client.TrimEnd('\', '/'), $base) | Select-Object -Unique)) {
         $prefix = if ($folder -ne $base) { 'XVersion\' } else { '' }
