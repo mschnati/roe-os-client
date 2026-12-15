@@ -57,9 +57,28 @@ $global:StartFails = $false
 $g = Start-Game $game '7' '127.0.0.1' $null 6>$null
 Check 'start: no marker for a player' (-not $g.ChatOn -and -not $global:SawMarker -and -not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
 [IO.File]::WriteAllText($marker, '')
-$g = Start-Game $game '7' '127.0.0.1' $null 6>$null
-Check 'start: a player''s own marker stays' (-not $g.ChatOn -and $global:SawMarker -and (Records) -eq 0)
+$said = (Start-Game $game '7' '127.0.0.1' $null 6>&1 | Out-String)
+Check 'start: a player''s marker removed first' (-not $global:SawMarker -and -not (Test-Path -LiteralPath $marker) -and $said -like "*In-game chat: removed $marker*" -and (Records) -eq 0)
+# Clear-ChatMarker: the main folder's and XVersion's, whoever made them, started from either; ours: the record too.
+$xversion = Join-Path $game 'XVersion'
+$other = Join-Path $xversion 'FileDriven\_GM_CONTROL_'
+[void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $other))
+foreach ($client in @($game, $xversion)) {
+    [IO.File]::WriteAllText($marker, ''); [IO.File]::WriteAllText($other, '')
+    $said = (Clear-ChatMarker $client 6>&1 | Out-String)
+    Check "clear from $(Split-Path -Leaf $client): both" (-not (Test-Path -LiteralPath $marker) -and -not (Test-Path -LiteralPath $other) -and ([regex]::Matches($said, 'In-game chat: removed')).Count -eq 2)
+}
+[void](Add-ChatMarker $game)
+Clear-ChatMarker $game 6>$null
+Check 'clear: ours and its record' (-not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
+Check 'clear: none there, nothing said' (-not (Clear-ChatMarker $game 6>&1 | Out-String).Trim())
+# In use (cannot be removed): a warning, it stays, the game starts.
+[IO.File]::WriteAllText($marker, '')
+$held = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+try { $said = (Clear-ChatMarker $game 6>&1 | Out-String) } finally { $held.Dispose() }
+Check 'clear: in use, warned' ($said -like '*In-game chat: could not remove*' -and (Test-Path -LiteralPath $marker))
 Remove-Item -LiteralPath $marker
+Remove-Item -LiteralPath $xversion -Recurse
 $g = Start-Game $game '7' '127.0.0.1' $null -Chat $true 6>$null
 Check 'start: marker while the game runs' ($g.ChatOn -and $global:SawMarker -and -not $g.VoiceOn)
 Remove-ChatMarker $game 15 $g.ChatOn | Out-Null

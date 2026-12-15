@@ -67,7 +67,8 @@
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
 # FileDriven/_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
 # moderator, admin or the owner) join-roe-os.py creates it while the game runs and removes it
-# afterwards (one that was there before stays). Other players get no chat input in the game.
+# afterwards (one that was there before stays). For any other account it removes the file before the
+# game starts, whoever made it, so other players get no chat input in the game.
 #
 # Nothing else in the game folder is changed. Needs Python 3.8 or newer, nothing else.
 import os
@@ -744,7 +745,9 @@ def voice_install(client, backups, dll, expected=None, running=game_running):
 # the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
 # game_chat) join-roe-os.py puts one there while the game runs and removes it when the game exits, but
 # only one it made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
-# with ours, so one left by a crash or a closed terminal is removed at the next start.
+# with ours, so one left by a crash or a closed terminal is removed at the next start. For any other
+# account chat_marker_clear removes it before the game starts, whoever made it (the Ring of Elysium
+# folder's and its XVersion's).
 CHAT_MARKER = '_GM_CONTROL_'
 
 
@@ -828,6 +831,26 @@ def chat_marker_remove_all(markers, running=game_running):
             chat_marker_remove(client, markers, running)
 
 
+def chat_marker_clear(client, markers):
+    """For an account without the chat: removes the marker from the Ring of Elysium folder of client and
+    its XVersion, whoever made it, and says so. One it cannot remove: a warning, the game starts anyway."""
+    base = game_base(client)
+    for folder in (base, child(base, 'XVersion')):
+        marker = chat_marker(folder)
+        if not marker.is_file():
+            continue
+        try:
+            marker.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            print(f'In-game chat: could not remove {marker} ({error}); this account has no chat, but Enter may open it.')
+            continue
+        with contextlib.suppress(OSError):
+            chat_marker_record(markers, folder).unlink()
+        print(f'In-game chat: removed {marker} (this account has no chat).')
+
+
 def game_chat(request, token):
     """Whether the account (token) gets the in-game chat marker: the server answers GMCHAT with OK on
     only for gm, moderator, admin and the owner. Anything else (OK off, an older server's INVALID, no
@@ -843,7 +866,8 @@ def game_chat(request, token):
 def play(client, arguments, options, watch=None, dll=None, expected=None, backups=None, running=game_running, markers=None,
          chat=False):
     """start_game with our voice DLL (dll) and, for a GM account (chat), the chat marker in place while
-    the game runs. Ours from an earlier run is gone already (chat_marker_remove_all at the start)."""
+    the game runs; for any other account no marker, whoever made it. Ours from an earlier run is gone
+    already (chat_marker_remove_all at the start)."""
     backups = backups or voice_backups()
     markers = markers or chat_markers()
     installed = marked = False
@@ -852,9 +876,12 @@ def play(client, arguments, options, watch=None, dll=None, expected=None, backup
     elif dll:
         installed = voice_install(client, backups, dll, expected, running)
     if options.dry_run:
-        print(f'Would create {chat_marker(client)} (the in-game chat) for a GM account unless it is there')
+        print(f'Would create {chat_marker(client)} (the in-game chat) for a GM account unless it is there, '
+              'and remove it for any other account')
     elif chat:
         marked = chat_marker_add(client, markers)
+    else:
+        chat_marker_clear(client, markers)
     try:
         return start_game(client, arguments, options, watch)
     finally:

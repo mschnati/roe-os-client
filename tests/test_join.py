@@ -399,23 +399,68 @@ class ChatMarker(unittest.TestCase):
         self.assertFalse(log.exists())
         self.assertFalse(self.marker.exists())
         self.assertFalse(list(self.markers.glob('*')) if self.markers.exists() else [])
-        # One there before: the game sees it, and it stays (a GM's and a player's start alike).
+        # One there before: a GM's game sees it, and it stays.
         self.marker.write_text('')
-        for chat in (True, False):
-            with self.subTest(chat=chat):
-                with self.quiet:
-                    self.assertEqual(join.play(str(self.game), [], options, markers=self.markers, chat=chat), 0)
-                self.assertEqual(log.read_text(), 'yes\n')
-                self.assertTrue(self.marker.is_file())
-                log.unlink()
+        with self.quiet:
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers, chat=True), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertTrue(self.marker.is_file())
+        log.unlink()
+        # A player's start removes it before the game, whoever made it, and says so.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
+        self.assertFalse(log.exists())
+        self.assertFalse(self.marker.exists())
+        self.assertIn(f'In-game chat: removed {self.marker}', out.getvalue())
         # Ours left by a GM's crash: removed at the next start, whoever logs in then.
-        self.marker.unlink()
         self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
         join.chat_marker_remove_all(self.markers, self.not_running)
         with self.quiet:
             self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
         self.assertFalse(log.exists())
         self.assertFalse(self.marker.exists())
+
+    def test_clear_for_a_player(self):
+        # Not a GM account: the main folder's and XVersion's marker go, whoever made them; started from
+        # either folder. Ours by a record: the record goes too.
+        xversion = self.game / 'XVersion'
+        (xversion / 'FileDriven').mkdir(parents=True)
+        other = xversion / 'FileDriven/_GM_CONTROL_'
+        for client in (self.game, xversion):
+            with self.subTest(client=client.name):
+                self.marker.write_text('')
+                other.write_text('')
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    join.chat_marker_clear(str(client), self.markers)
+                self.assertFalse(self.marker.exists())
+                self.assertFalse(other.exists())
+                self.assertEqual(out.getvalue().count('In-game chat: removed'), 2)
+        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        with self.quiet:
+            join.chat_marker_clear(str(self.game), self.markers)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+        # None there: nothing said.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            join.chat_marker_clear(str(self.game), self.markers)
+        self.assertEqual(out.getvalue(), '')
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes anywhere')
+    def test_clear_cannot_remove(self):
+        # A marker it cannot remove (a read-only folder): a warning, it stays, no exception.
+        self.marker.write_text('')
+        (self.game / 'FileDriven').chmod(0o555)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                join.chat_marker_clear(str(self.game), self.markers)
+            self.assertIn('In-game chat: could not remove', out.getvalue())
+            self.assertTrue(self.marker.exists())
+        finally:
+            (self.game / 'FileDriven').chmod(0o755)
 
     def test_game_chat(self):
         # GMCHAT: OK on only for gm and above; OK off, an older server's INVALID, no answer: no marker.
@@ -437,6 +482,12 @@ class ChatMarker(unittest.TestCase):
         self.assertIn('Would create', out.getvalue())
         self.assertIn('for a GM account', out.getvalue())
         self.assertFalse(self.marker.exists())
+        # A dry run of a player's start leaves one there.
+        self.marker.write_text('')
+        with unittest.mock.patch.object(join, 'start_game', return_value=0), contextlib.redirect_stdout(io.StringIO()):
+            join.play(str(self.game), [], options, markers=self.markers)
+        self.assertTrue(self.marker.exists())
+        self.marker.unlink()
         self.assertFalse(self.markers.exists())
 
 
@@ -1228,10 +1279,10 @@ class JoinCmdChat(unittest.TestCase):
         (base / 'game/FileDriven').mkdir()
 
     def test_functions(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 20)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 25)
 
     def test_functions_steam(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 20, WITH_STEAM)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 25, WITH_STEAM)
 
 
 class JoinCmdChatPaths(unittest.TestCase):
@@ -1243,7 +1294,7 @@ class JoinCmdChatPaths(unittest.TestCase):
                 self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }'), 2)
                 self.assertIn("Start-Work 'Remove-AllChatMarkers' @{} $null", text)
                 self.assertIn("if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }", text)
-                self.assertIn('if ($Chat) { $chatOn = Add-ChatMarker $Client }', text)
+                self.assertIn('if ($Chat) { $chatOn = Add-ChatMarker $Client } else { Clear-ChatMarker $Client }', text)
                 self.assertEqual(text.count(' -Chat $login.Chat'), 2)
                 self.assertIn('$chat = $service -and (Test-GameChat $Ip $Folder $login.Token)', text)
                 self.assertNotIn('\u2014', text)

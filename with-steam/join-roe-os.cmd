@@ -112,7 +112,8 @@ exit /b 1
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
 # FileDriven\_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
 # moderator, admin or the owner) join-roe-os.cmd creates it while the game runs and removes it
-# afterwards (one that was there before stays). Other players get no chat input in the game.
+# afterwards (one that was there before stays). For any other account it removes the file before the
+# game starts, whoever made it, so other players get no chat input in the game.
 #
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
@@ -1809,7 +1810,9 @@ function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Ent
 # in the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
 # Test-GameChat) join-roe-os.cmd puts one there while the game runs and removes it when the game
 # exits, but only one it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
-# folders with ours, so one left by a crash or a closed window is removed at the next start.
+# folders with ours, so one left by a crash or a closed window is removed at the next start. For any
+# other account Clear-ChatMarker removes it before the game starts, whoever made it (the Ring of
+# Elysium folder's and its XVersion's).
 $chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
 function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
 function Get-ChatMarkerRecord([string]$Client) { return Join-Path $chatMarkers ((Get-FirewallGroup $Client) + '.txt') }
@@ -1849,6 +1852,21 @@ function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [bool]$Ours = $false
     Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
     return $true
 }
+# For an account without the chat: the marker out of the Ring of Elysium folder of Client and its
+# XVersion, whoever made it, said in a line. One it cannot remove: a warning, the game starts anyway.
+function Clear-ChatMarker([string]$Client) {
+    $base = Get-GameBase $Client
+    foreach ($folder in @($base, (Join-Path $base 'XVersion'))) {
+        $marker = Get-ChatMarker $folder
+        if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { continue }
+        try { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } catch {
+            Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); this account has no chat, but Enter may open it." -ForegroundColor Yellow
+            continue
+        }
+        Remove-Item -LiteralPath (Get-ChatMarkerRecord $folder) -Force -ErrorAction SilentlyContinue
+        Write-Host "In-game chat: removed $marker (this account has no chat)."
+    }
+}
 # At every start: ours removed wherever a crash or a closed window left it.
 function Remove-AllChatMarkers {
     foreach ($file in @(Get-ChildItem -LiteralPath $chatMarkers -Filter '*.txt' -File -ErrorAction SilentlyContinue)) {
@@ -1866,10 +1884,10 @@ function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick, [str
     Write-Host 'Starting the game.'
     $voiceOn = $false
     if ($VoicePick -and $VoicePick.Hash) { $voiceOn = Install-Voice $Client $VoicePick.Dll $VoicePick.Hash }
-    # The chat marker only for a GM account (Chat: Connect-Account's); ours from an earlier run is
-    # gone already (Remove-AllChatMarkers at the start).
+    # The chat marker only for a GM account (Chat: Connect-Account's), for any other none, whoever made
+    # it; ours from an earlier run is gone already (Remove-AllChatMarkers at the start).
     $chatOn = $false
-    if ($Chat) { $chatOn = Add-ChatMarker $Client }
+    if ($Chat) { $chatOn = Add-ChatMarker $Client } else { Clear-ChatMarker $Client }
     try {
         $gameArgs = @('-language=en', '-garena', "-uid=$Uid", "-server=${Ip}:$lobbyPort") + @($Extra | Where-Object { $_ } | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } })
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
