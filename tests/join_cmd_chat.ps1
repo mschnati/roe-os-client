@@ -19,7 +19,7 @@ function Check([string]$Name, [bool]$Ok) { if ($Ok) { "OK $Name" } else { "FAIL 
 function Records { return @(Get-ChildItem -LiteralPath $chatMarkers -File -ErrorAction SilentlyContinue).Count }
 
 Check 'made' ((Add-ChatMarker $game) -and (Test-Path -LiteralPath $marker -PathType Leaf) -and (Get-Item -LiteralPath $marker).Length -eq 0 -and (Records) -eq 1)
-Check 'removed' ((Remove-ChatMarker $game 0 $true) -and -not (Test-Path -LiteralPath $marker) -and (Records) -eq 0 -and (Test-Path -LiteralPath (Join-Path $game 'FileDriven')))
+Check 'removed' ((Remove-ChatMarker $game 0 @($game)) -and -not (Test-Path -LiteralPath $marker) -and (Records) -eq 0 -and (Test-Path -LiteralPath (Join-Path $game 'FileDriven')))
 
 # One there before (the old local launcher's) is not ours: it stays.
 [IO.File]::WriteAllText($marker, '')
@@ -29,15 +29,15 @@ Check 'there before: stays' (Test-Path -LiteralPath $marker)
 Remove-Item -LiteralPath $marker
 
 # A crash: the next start takes it as ours again and removes it.
-Check 'crash: made' (Add-ChatMarker $game)
-Check 'crash: ours at the next start' (Add-ChatMarker $game)
+Check 'crash: made' ([bool](Add-ChatMarker $game))
+Check 'crash: ours at the next start' ([bool](Add-ChatMarker $game))
 Remove-AllChatMarkers
 Check 'crash: removed at start' (-not (Test-Path -LiteralPath $marker) -and (Records) -eq 0)
 
 # No FileDriven folder: made.
 Remove-Item -LiteralPath (Join-Path $game 'FileDriven') -Recurse
 Check 'folder made' ((Add-ChatMarker $game) -and (Test-Path -LiteralPath $marker -PathType Leaf))
-Remove-ChatMarker $game 0 $true | Out-Null
+Remove-ChatMarker $game 0 @($game) | Out-Null
 Remove-Item -LiteralPath (Join-Path $game 'FileDriven') -Recurse
 
 # Cannot be made (FileDriven a file here): a line, no record, the game starts anyway.
@@ -78,6 +78,29 @@ $held = [IO.File]::Open($marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO
 try { $said = (Clear-ChatMarker $game 6>&1 | Out-String) } finally { $held.Dispose() }
 Check 'clear: in use, warned' ($said -like '*In-game chat: could not remove*' -and (Test-Path -LiteralPath $marker))
 Remove-Item -LiteralPath $marker
+# Started from XVersion: the game reads the main folder's marker, so ours goes there and into XVersion;
+# both removed after the game, one there before in the main folder stays.
+[IO.File]::WriteAllText((Join-Path $xversion 'Europa_Client.exe'), 'not the game')
+$ours = @(Add-ChatMarker $xversion)
+Check 'xversion: both made' ($ours.Count -eq 2 -and (Test-Path -LiteralPath $marker -PathType Leaf) -and (Test-Path -LiteralPath $other -PathType Leaf) -and (Records) -eq 2)
+Check 'xversion: both removed' ((Remove-ChatMarker $xversion 0 $ours) -and -not (Test-Path -LiteralPath $marker) -and -not (Test-Path -LiteralPath $other) -and (Records) -eq 0)
+[IO.File]::WriteAllText($marker, '')
+$ours = @(Add-ChatMarker $xversion)
+Check 'xversion: main there before stays' ($ours.Count -eq 1 -and $ours[0] -eq $xversion -and (Remove-ChatMarker $xversion 0 $ours) -and (Test-Path -LiteralPath $marker) -and -not (Test-Path -LiteralPath $other))
+Remove-Item -LiteralPath $marker
+[void](Add-ChatMarker $xversion)
+Remove-AllChatMarkers
+Check 'xversion: crash removed at start' (-not (Test-Path -LiteralPath $marker) -and -not (Test-Path -LiteralPath $other) -and (Records) -eq 0)
+# A record of the version before (XVersion only): its marker removed at start.
+[IO.File]::WriteAllText($other, '')
+[void](New-Item -ItemType Directory -Force -Path $chatMarkers)
+[IO.File]::WriteAllText((Get-ChatMarkerRecord $xversion), $xversion)
+Remove-AllChatMarkers
+Check 'xversion: old record removed' (-not (Test-Path -LiteralPath $other) -and (Records) -eq 0)
+$x = Start-Game $xversion '7' '127.0.0.1' $null -Chat $true 6>$null
+Check 'xversion start: main marker while the game runs' (@($x.ChatOn).Count -eq 2 -and $global:SawMarker)
+Remove-ChatMarker $xversion 15 $x.ChatOn | Out-Null
+Check 'xversion start: removed after the game' (-not (Test-Path -LiteralPath $marker) -and -not (Test-Path -LiteralPath $other) -and (Records) -eq 0)
 Remove-Item -LiteralPath $xversion -Recurse
 $g = Start-Game $game '7' '127.0.0.1' $null -Chat $true 6>$null
 Check 'start: marker while the game runs' ($g.ChatOn -and $global:SawMarker -and -not $g.VoiceOn)

@@ -65,9 +65,10 @@
 # so only the first start hashes the files. --skip-file-check leaves the check out.
 #
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
-# FileDriven/_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
-# moderator, admin or the owner) join-roe-os.py creates it while the game runs and removes it
-# afterwards (one that was there before stays). For any other account it removes the file before the
+# FileDriven/_GM_CONTROL_ is in the Ring of Elysium folder (also when started from XVersion). For a
+# GM account (the server's GMCHAT: gm, moderator, admin or the owner) join-roe-os.py creates it
+# there (and in XVersion) while the game runs and removes it afterwards (one that was there before
+# stays). For any other account it removes the file before the
 # game starts, whoever made it, so other players get no chat input in the game.
 #
 # Nothing else in the game folder is changed. Needs Python 3.8 or newer, nothing else.
@@ -742,12 +743,13 @@ def voice_install(client, backups, dll, expected=None, running=game_running):
 
 # --- In-game chat -------------------------------------------------------------------------------
 # The 2022 client opens its chat input with Enter only when an empty file FileDriven/_GM_CONTROL_ is in
-# the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
-# game_chat) join-roe-os.py puts one there while the game runs and removes it when the game exits, but
-# only one it made: one that was there before stays. A record in ~/.config/roe-join/chat-marker/ names the folders
-# with ours, so one left by a crash or a closed terminal is removed at the next start. For any other
-# account chat_marker_clear removes it before the game starts, whoever made it (the Ring of Elysium
-# folder's and its XVersion's).
+# the Ring of Elysium folder (it looks once, at start), also for a game started from XVersion. A clean
+# install has none. For a GM account (GMCHAT, game_chat) join-roe-os.py puts one into the Ring of
+# Elysium folder and, started from XVersion, XVersion too while the game runs and removes them when
+# the game exits, but only the ones it made: one that was there before stays. A record per folder in
+# ~/.config/roe-join/chat-marker/ names the folders with ours, so one left by a crash or a closed
+# terminal is removed at the next start. For any other account chat_marker_clear removes it before the
+# game starts, whoever made it (the Ring of Elysium folder's and its XVersion's).
 CHAT_MARKER = '_GM_CONTROL_'
 
 
@@ -774,16 +776,29 @@ def chat_marker(client):
     return child(child(client, 'FileDriven'), CHAT_MARKER)
 
 
+def chat_marker_folders(client):
+    """The folders a GM account's marker goes into: the Ring of Elysium folder (the game reads it there)
+    and client when it is another (XVersion)."""
+    client = Path(client)
+    base = game_base(client)
+    return [base] if base == client else [base, client]
+
+
 def chat_marker_add(client, markers):
-    """Puts the marker into client. True when it is ours (made now, or ours left by a crash), so
-    chat_marker_remove takes it out after the game."""
-    marker = chat_marker(client)
-    record = chat_marker_record(markers, client)
+    """Puts the marker into the folders of client (chat_marker_folders). Returns the folders with ours
+    (made now, or ours left by a crash), for chat_marker_remove after the game; empty: nothing to remove."""
+    return [folder for folder in chat_marker_folders(client) if chat_marker_add_to(folder, markers)]
+
+
+def chat_marker_add_to(folder, markers):
+    """Puts the marker into folder. True when it is ours."""
+    marker = chat_marker(folder)
+    record = chat_marker_record(markers, folder)
     if marker.exists():
         return record.is_file()
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(str(client), encoding='utf-8')   # first, so a crash right after leaves no marker unknown
+        record.write_text(str(folder), encoding='utf-8')   # first, so a crash right after leaves no marker unknown
     except OSError:
         pass
     try:
@@ -797,27 +812,33 @@ def chat_marker_add(client, markers):
     return True
 
 
-def chat_marker_remove(client, markers, running=game_running, wait=0, ours=False):
-    """Removes our marker from client (ours: chat_marker_add said so, else by the record). False when
-    it could not."""
-    record = chat_marker_record(markers, client)
-    if not ours and not record.is_file():
+def chat_marker_remove(client, markers, running=game_running, wait=0, ours=()):
+    """Removes our markers from the folders of client (ours: the folders chat_marker_add returned, else
+    by their records), once no game of the Ring of Elysium folder runs. False when it could not."""
+    ours = {Path(folder) for folder in ours}
+    folders = [folder for folder in chat_marker_folders(client)
+               if folder in ours or chat_marker_record(markers, folder).is_file()]
+    if not folders:
         return True
+    base = game_base(client)
     deadline = time.monotonic() + wait
-    while running(client):
+    while running(base) or running(child(base, 'XVersion')):
         if time.monotonic() >= deadline:
             return False   # the game still runs: removed at the next start
         time.sleep(1)
-    try:
-        chat_marker(client).unlink()
-    except FileNotFoundError:
-        pass
-    except OSError as error:
-        print(f'In-game chat: could not remove {chat_marker(client)} ({error}); the next start tries again.')
-        return False
-    with contextlib.suppress(OSError):
-        record.unlink()
-    return True
+    removed = True
+    for folder in folders:
+        try:
+            chat_marker(folder).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            print(f'In-game chat: could not remove {chat_marker(folder)} ({error}); the next start tries again.')
+            removed = False
+            continue
+        with contextlib.suppress(OSError):
+            chat_marker_record(markers, folder).unlink()
+    return removed
 
 
 def chat_marker_remove_all(markers, running=game_running):
@@ -876,7 +897,7 @@ def play(client, arguments, options, watch=None, dll=None, expected=None, backup
     elif dll:
         installed = voice_install(client, backups, dll, expected, running)
     if options.dry_run:
-        print(f'Would create {chat_marker(client)} (the in-game chat) for a GM account unless it is there, '
+        print(f'Would create {chat_marker(game_base(client))} (the in-game chat) for a GM account unless it is there, '
               'and remove it for any other account')
     elif chat:
         marked = chat_marker_add(client, markers)
@@ -888,7 +909,7 @@ def play(client, arguments, options, watch=None, dll=None, expected=None, backup
         if installed:
             voice_restore(client, backups, running, wait=15)
         if marked:
-            chat_marker_remove(client, markers, running, wait=15, ours=True)
+            chat_marker_remove(client, markers, running, wait=15, ours=marked)
 
 
 # --- Questions and the account service ---------------------------------------------------------

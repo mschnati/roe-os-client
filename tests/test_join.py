@@ -325,13 +325,54 @@ class ChatMarker(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_create_and_remove(self):
-        self.assertTrue(join.chat_marker_add(str(self.game), self.markers))
+        ours = join.chat_marker_add(str(self.game), self.markers)
+        self.assertEqual(ours, [self.game])
         self.assertTrue(self.marker.is_file())
         self.assertEqual(self.marker.stat().st_size, 0)
-        self.assertTrue(join.chat_marker_remove(str(self.game), self.markers, self.not_running, ours=True))
+        self.assertTrue(join.chat_marker_remove(str(self.game), self.markers, self.not_running, ours=ours))
         self.assertFalse(self.marker.exists())
         self.assertEqual(list(self.markers.iterdir()), [])
         self.assertTrue((self.game / 'FileDriven').is_dir())   # the game's folder stays
+
+    def test_xversion(self):
+        # Started from XVersion: the game reads the Ring of Elysium folder's marker, so it goes there and
+        # into XVersion; both removed after the game, a record for each.
+        xversion = self.game / 'XVersion'
+        touch(xversion / 'Europa_Client.exe', 'not the game')
+        other = xversion / 'FileDriven/_GM_CONTROL_'
+        ours = join.chat_marker_add(str(xversion), self.markers)
+        self.assertEqual(ours, [self.game, xversion])
+        self.assertTrue(self.marker.is_file())
+        self.assertTrue(other.is_file())
+        self.assertEqual(len(list(self.markers.iterdir())), 2)
+        self.assertTrue(join.chat_marker_remove(str(xversion), self.markers, self.not_running, ours=ours))
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(other.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+        # One there before in the main folder stays; ours in XVersion goes.
+        self.marker.write_text('')
+        ours = join.chat_marker_add(str(xversion), self.markers)
+        self.assertEqual(ours, [xversion])
+        self.assertTrue(join.chat_marker_remove(str(xversion), self.markers, self.not_running, ours=ours))
+        self.assertTrue(self.marker.is_file())
+        self.assertFalse(other.exists())
+        self.marker.unlink()
+        # A crash: both removed at the next start, not while the game runs from XVersion.
+        join.chat_marker_add(str(xversion), self.markers)
+        join.chat_marker_remove_all(self.markers, lambda client: Path(client) == xversion)
+        self.assertTrue(self.marker.is_file())
+        self.assertTrue(other.is_file())
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(self.marker.exists())
+        self.assertFalse(other.exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
+        # A record of the version before (XVersion only): its marker removed at start.
+        other.write_text('')
+        record = join.chat_marker_record(self.markers, str(xversion))
+        record.write_text(str(xversion))
+        join.chat_marker_remove_all(self.markers, self.not_running)
+        self.assertFalse(other.exists())
+        self.assertFalse(record.exists())
 
     def test_folder_missing(self):
         (self.game / 'FileDriven').rmdir()
@@ -420,6 +461,25 @@ class ChatMarker(unittest.TestCase):
             self.assertEqual(join.play(str(self.game), [], options, markers=self.markers), 0)
         self.assertFalse(log.exists())
         self.assertFalse(self.marker.exists())
+
+    def test_play_from_xversion(self):
+        # A GM's game started from XVersion sees the marker in the Ring of Elysium folder; after it exits
+        # both are gone.
+        xversion = self.game / 'XVersion'
+        touch(xversion / 'Europa_Client.exe', 'not the game')
+        log = Path(self.tmp.name) / 'log'
+        fake = touch(Path(self.tmp.name) / 'FakeProton/proton',
+                     f'#!/bin/sh\nif test -f "{self.marker}"; then echo yes > "{log}"; fi\n')
+        fake.chmod(0o755)
+        compat = Path(self.tmp.name) / 'pfx'
+        (compat / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
+        options = argparse.Namespace(proton=str(fake), compat=str(compat), dry_run=False)
+        with self.quiet:
+            self.assertEqual(join.play(str(xversion), [], options, markers=self.markers, chat=True), 0)
+        self.assertEqual(log.read_text(), 'yes\n')
+        self.assertFalse(self.marker.exists())
+        self.assertFalse((xversion / 'FileDriven/_GM_CONTROL_').exists())
+        self.assertEqual(list(self.markers.iterdir()), [])
 
     def test_clear_for_a_player(self):
         # Not a GM account: the main folder's and XVersion's marker go, whoever made them; started from
@@ -1279,10 +1339,10 @@ class JoinCmdChat(unittest.TestCase):
         (base / 'game/FileDriven').mkdir()
 
     def test_functions(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 25)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 32)
 
     def test_functions_steam(self):
-        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 25, WITH_STEAM)
+        run_powershell(self, 'join_cmd_chat.ps1', self.prepare, 32, WITH_STEAM)
 
 
 class JoinCmdChatPaths(unittest.TestCase):
@@ -1291,7 +1351,7 @@ class JoinCmdChatPaths(unittest.TestCase):
         for path in (JOIN.parent / 'join-roe-os.cmd', WITH_STEAM):
             with self.subTest(path=path.name):
                 text = path.read_text()
-                self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }'), 2)
+                self.assertEqual(text.count('if ($game.ChatOn) { Remove-ChatMarker $client 15 $game.ChatOn | Out-Null }'), 2)
                 self.assertIn("Start-Work 'Remove-AllChatMarkers' @{} $null", text)
                 self.assertIn("if ($arguments.Command -ne 'admin') { Restore-AllVoice; Remove-AllChatMarkers }", text)
                 self.assertIn('if ($Chat) { $chatOn = Add-ChatMarker $Client } else { Clear-ChatMarker $Client }', text)

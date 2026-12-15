@@ -110,10 +110,11 @@ exit /b 1
 # crash or a closed window.
 #
 # In-game chat: the 2022 client opens its chat input with Enter only when an empty file
-# FileDriven\_GM_CONTROL_ is in the game folder. For a GM account (the server's GMCHAT: gm,
-# moderator, admin or the owner) join-roe-os.cmd creates it while the game runs and removes it
-# afterwards (one that was there before stays). For any other account it removes the file before the
-# game starts, whoever made it, so other players get no chat input in the game.
+# FileDriven\_GM_CONTROL_ is in the Ring of Elysium folder (also when started from XVersion). For a
+# GM account (the server's GMCHAT: gm, moderator, admin or the owner) join-roe-os.cmd creates it
+# there (and in XVersion) while the game runs and removes it afterwards (one that was there before
+# stays). For any other account it removes the file before the game starts, whoever made it, so
+# other players get no chat input in the game.
 #
 # Game files: before a join, join-roe-os.cmd checks the files other launchers and lobby patchers change
 # (the .sfc archives they append to, the lobby caches, GCloudVoice.dll) against the Steam install
@@ -1807,23 +1808,38 @@ function Request-AdminLink([string]$Ip, [string]$Folder, [string]$HostName, $Ent
 
 # --- In-game chat ----------------------------------------------------------------------------
 # The 2022 client opens its chat input with Enter only when an empty file FileDriven\_GM_CONTROL_ is
-# in the game folder (it looks once, at start). A clean install has none. For a GM account (GMCHAT,
-# Test-GameChat) join-roe-os.cmd puts one there while the game runs and removes it when the game
-# exits, but only one it made: one that was there before stays. A record in %APPDATA%\roe-join\chat-marker\ names the
-# folders with ours, so one left by a crash or a closed window is removed at the next start. For any
-# other account Clear-ChatMarker removes it before the game starts, whoever made it (the Ring of
-# Elysium folder's and its XVersion's).
+# in the Ring of Elysium folder (it looks once, at start), also for a game started from XVersion. A
+# clean install has none. For a GM account (GMCHAT, Test-GameChat) join-roe-os.cmd puts one into the
+# Ring of Elysium folder and, started from XVersion, XVersion too while the game runs and removes them
+# when the game exits, but only the ones it made: one that was there before stays. A record per folder
+# in %APPDATA%\roe-join\chat-marker\ names the folders with ours, so one left by a crash or a closed
+# window is removed at the next start. For any other account Clear-ChatMarker removes it before the
+# game starts, whoever made it (the Ring of Elysium folder's and its XVersion's).
 $chatMarkers = Join-Path (Join-Path $env:APPDATA 'roe-join') 'chat-marker'
 function Get-ChatMarker([string]$Client) { return Join-Path (Join-Path $Client 'FileDriven') '_GM_CONTROL_' }
 function Get-ChatMarkerRecord([string]$Client) { return Join-Path $chatMarkers ((Get-FirewallGroup $Client) + '.txt') }
-# Puts the marker into Client. True when it is ours (made now, or ours left by a crash), so
-# Remove-ChatMarker takes it out after the game.
+# The folders a GM account's marker goes into: the Ring of Elysium folder (the game reads it there) and
+# Client when it is another (XVersion).
+function Get-ChatMarkerFolders([string]$Client) {
+    $base = Get-GameBase $Client
+    $trimmed = $Client.TrimEnd('\', '/')
+    if ($trimmed -ne $base) { return @($base, $trimmed) }
+    return @($base)
+}
+# Puts the marker into the folders of Client (Get-ChatMarkerFolders). Returns the folders with ours
+# (made now, or ours left by a crash), for Remove-ChatMarker after the game; none: nothing to remove.
 function Add-ChatMarker([string]$Client) {
-    $marker = Get-ChatMarker $Client
-    $record = Get-ChatMarkerRecord $Client
+    $ours = @()
+    foreach ($folder in @(Get-ChatMarkerFolders $Client)) { if (Add-ChatMarkerTo $folder) { $ours += $folder } }
+    return $ours
+}
+# Puts the marker into Folder. True when it is ours.
+function Add-ChatMarkerTo([string]$Folder) {
+    $marker = Get-ChatMarker $Folder
+    $record = Get-ChatMarkerRecord $Folder
     if (Test-Path -LiteralPath $marker) { return [bool](Test-Path -LiteralPath $record -PathType Leaf) }
     # The record first, so a crash right after leaves no marker it does not know.
-    try { [void](New-Item -ItemType Directory -Force -Path $chatMarkers); [IO.File]::WriteAllText($record, $Client) } catch { }
+    try { [void](New-Item -ItemType Directory -Force -Path $chatMarkers); [IO.File]::WriteAllText($record, $Folder) } catch { }
     try {
         [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker))
         $stream = [IO.File]::Open($marker, [IO.FileMode]::CreateNew)
@@ -1835,22 +1851,28 @@ function Add-ChatMarker([string]$Client) {
         return $false
     }
 }
-# Removes our marker from Client (Ours: Add-ChatMarker said so, else by the record). False when it could not.
-function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [bool]$Ours = $false) {
-    $record = Get-ChatMarkerRecord $Client
-    if (-not $Ours -and -not (Test-Path -LiteralPath $record -PathType Leaf)) { return $true }
+# Removes our markers from the folders of Client (Ours: the folders Add-ChatMarker returned, else by
+# their records), once no game of the Ring of Elysium folder runs. False when it could not.
+function Remove-ChatMarker([string]$Client, [int]$Wait = 0, [string[]]$Ours = @()) {
+    $folders = @(Get-ChatMarkerFolders $Client | Where-Object { ($Ours -contains $_) -or (Test-Path -LiteralPath (Get-ChatMarkerRecord $_) -PathType Leaf) })
+    if (-not $folders.Count) { return $true }
+    $base = Get-GameBase $Client
     $deadline = (Get-Date).AddSeconds($Wait)
-    while (Test-GameRunning $Client) {
+    while ((Test-GameRunning $base) -or (Test-GameRunning (Join-Path $base 'XVersion'))) {
         if ((Get-Date) -ge $deadline) { return $false }  # the game still runs: removed at the next start
         Start-Sleep -Seconds 1
     }
-    $marker = Get-ChatMarker $Client
-    try { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } } catch {
-        Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
-        return $false
+    $removed = $true
+    foreach ($folder in $folders) {
+        $marker = Get-ChatMarker $folder
+        try { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction Stop } } catch {
+            Write-Host "In-game chat: could not remove $marker ($($_.Exception.Message)); the next start tries again." -ForegroundColor Yellow
+            $removed = $false
+            continue
+        }
+        Remove-Item -LiteralPath (Get-ChatMarkerRecord $folder) -Force -ErrorAction SilentlyContinue
     }
-    Remove-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
-    return $true
+    return $removed
 }
 # For an account without the chat: the marker out of the Ring of Elysium folder of Client and its
 # XVersion, whoever made it, said in a line. One it cannot remove: a warning, the game starts anyway.
@@ -1878,7 +1900,7 @@ function Remove-AllChatMarkers {
 
 # Our voice DLL and, for a GM account (Chat), the chat marker in (VoicePick: Get-VoiceChoice's Pick, $null: no voice), then the game, connected
 # to the server. Returns Process, VoiceOn (true: Restore-Voice once the game exits) and ChatOn
-# (true: Remove-ChatMarker then).
+# (the folders with our chat marker, for Remove-ChatMarker then).
 function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick, [string[]]$Extra = @(), [bool]$Chat = $false) {
     Write-Host ''
     Write-Host 'Starting the game.'
@@ -1893,7 +1915,7 @@ function Start-Game([string]$Client, [string]$Uid, [string]$Ip, $VoicePick, [str
         $game = Start-Process -FilePath (Join-Path $Client 'Europa_Client.exe') -WorkingDirectory $Client -PassThru -ArgumentList $gameArgs
     } catch {
         if ($voiceOn) { Restore-Voice $Client 15 | Out-Null }
-        if ($chatOn) { Remove-ChatMarker $Client 15 $true | Out-Null }
+        if ($chatOn) { Remove-ChatMarker $Client 15 $chatOn | Out-Null }
         throw
     }
     return [pscustomobject]@{ Process = $game; VoiceOn = $voiceOn; ChatOn = $chatOn }
@@ -2551,7 +2573,7 @@ function Invoke-PlayJob([string]$Client, [string]$Server, [string]$Token, [strin
         }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
-        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $game.ChatOn | Out-Null }
     }
     return $login.Name
 }
@@ -5150,7 +5172,7 @@ try {
         if ($width) { Write-Host '' }
     } finally {
         if ($game.VoiceOn) { Restore-Voice $client 15 | Out-Null }
-        if ($game.ChatOn) { Remove-ChatMarker $client 15 $true | Out-Null }
+        if ($game.ChatOn) { Remove-ChatMarker $client 15 $game.ChatOn | Out-Null }
     }
     exit 0
 } catch {
