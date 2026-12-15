@@ -5,6 +5,12 @@ scripts' (`$joinVersion` in join-roe-os.cmd, `JOIN_VERSION` in join-roe-os.py); 
 one (`roe_server set join-min-version`). The server's own changes are in its repository's
 CHANGELOG.md.
 
+## 1.1 (2026-12-15)
+
+- **Open Server Website** is now just **Server Website**, in all seven languages (da
+  Server-hjemmeside, de Server-Website, fr Site du serveur, es Sitio web del servidor, ru Сайт
+  сервера, pt Site do servidor). No version change. The same in with-steam/join-roe-os.cmd.
+
 ## 1.1 (2026-12-14)
 
 - The window shows a new account at once: right after the login its name is in the account list,

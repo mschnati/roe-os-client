@@ -65,7 +65,7 @@ which version is missing when the folder has no `Europa_Client.exe` for the choi
 ### Server Website (every account)
 
 `join-roe-os.cmd admin` (with `-Server` and `-Name` before it, as for a join), `python3 join-roe-os.py --admin`
-(with `--server`, `--name`) and the window's **Open Server Website** (right of the Advanced header) open the
+(with `--server`, `--name`) and the window's **Server Website** (right of the Advanced header) open the
 server's admin web page in the default browser. It serves every logged-in account (Profile, Teams,
 Tournaments, Weapon Stats, its own custom rooms); staff get their tools too. The script asks the account
 service for the account's role (`ROLE <key>`: `OK admin`, `OK gm`, `OK editor`, `OK public` or `OK player`;

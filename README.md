@@ -92,7 +92,7 @@ too: `python3 join-roe-os.py --steam-setup`.
 
 ## :gear: Server Website
 
-For a saved account the window shows **Open Server Website** right of **Advanced settings**: your
+For a saved account the window shows **Server Website** right of **Advanced settings**: your
 browser opens the server's web page logged in as that account, with your profile, teams,
 tournaments, custom rooms and Weapon Stats. GM accounts also get the staff tools (bots,
 matchmaking, status). No password: the link works once, for one minute.
