@@ -1141,7 +1141,7 @@ function Get-ServerStats([string]$Ip, [string]$Folder) {
     return $reply
 }
 # The searching players per mode of a STATS region (its field after the state: "solo-tpp:2;squad-fpp:1",
-# "-" for none): "solo 2, squad FPP 1", in the game's order; unknown modes left out.
+# "-" for none): "solo TPP 2, squad FPP 1", in the game's order; unknown modes left out.
 function Format-QueueCounts([string]$Field) {
     $counts = @{}
     foreach ($part in $Field.Split(';')) {
@@ -1150,12 +1150,12 @@ function Format-QueueCounts([string]$Field) {
     $shown = @()
     foreach ($mode in @('solo', 'duo', 'squad', 'training')) {
         foreach ($view in @('tpp', 'fpp')) {
-            if ($counts["$mode-$view"]) { $shown += "$mode$(if ($view -eq 'fpp') { ' FPP' }) $($counts["$mode-$view"])" }
+            if ($counts["$mode-$view"]) { $shown += "$mode $($view.ToUpperInvariant()) $($counts["$mode-$view"])" }
         }
     }
     return $shown -join ', '
 }
-# The answer to STATS as one line, a part per region: "EU (normal): 12 online, 3 searching (solo 2,
+# The answer to STATS as one line, a part per region: "EU (normal): 12 online, 3 searching (solo TPP 2,
 # squad FPP 1), 2 matches | NA (normal): offline". A region whose state (the field after the name) is
 # down takes no new match (the game greys it out). Empty from an older server, the modes only from
 # a server that counts them.
@@ -3853,8 +3853,8 @@ $(Get-GuiTheme $HighContrast $Theme)
                     <Grid Height="26" Background="{DynamicResource TableHeader}" TextElement.Foreground="{DynamicResource TableHeading}"
                           TextElement.FontWeight="SemiBold">
                       <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="1.7*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3.6*"/><ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
                       <TextBlock Grid.Column="0" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Region}"/>
                       <TextBlock Grid.Column="1" Style="{StaticResource StatCell}" Text="{DynamicResource Ui.Online}"/>
@@ -3871,8 +3871,8 @@ $(Get-GuiTheme $HighContrast $Theme)
                   <Border Height="27" Background="{DynamicResource TableRow}" BorderBrush="{DynamicResource TableLine}" BorderThickness="0,0,0,1">
                     <Grid x:Name="Row">
                       <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="1.7*"/><ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/><ColumnDefinition Width="3.6*"/><ColumnDefinition Width="*"/>
                       </Grid.ColumnDefinitions>
                       <DockPanel>
                         <Ellipse x:Name="Availability" Width="7" Height="7" Margin="9,0,0,0" VerticalAlignment="Center" Fill="{DynamicResource Available}" IsHitTestVisible="False"/>

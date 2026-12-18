@@ -1517,19 +1517,19 @@ def version_notice(reply, have=JOIN_VERSION, script='join-roe-os.py'):
 
 def format_queue_counts(field):
     """The searching players per mode of a STATS region (its field after the state:
-    "solo-tpp:2;squad-fpp:1", "-" for none): "solo 2, squad FPP 1", in the game's order; unknown modes left out."""
+    "solo-tpp:2;squad-fpp:1", "-" for none): "solo TPP 2, squad FPP 1", in the game's order; unknown modes left out."""
     counts = {}
     for part in field.split(';'):
         found = re.fullmatch(r'(solo|duo|squad|training)-(tpp|fpp):(\d{1,9})', part)
         if found and int(found[3]):
             counts[f'{found[1]}-{found[2]}'] = int(found[3])
-    return ', '.join(f"{mode}{' FPP' if view == 'fpp' else ''} {counts[f'{mode}-{view}']}"
+    return ', '.join(f"{mode} {view.upper()} {counts[f'{mode}-{view}']}"
                      for mode in ('solo', 'duo', 'squad', 'training') for view in ('tpp', 'fpp') if f'{mode}-{view}' in counts)
 
 
 def format_stats(reply):
     """The account service's STATS answer as one line, a part per region:
-    "EU (normal): 12 online, 3 searching (solo 2, squad FPP 1), 2 matches | NA (normal): offline". A
+    "EU (normal): 12 online, 3 searching (solo TPP 2, squad FPP 1), 2 matches | NA (normal): offline". A
     region whose state (the field after the name) is down takes no new match (the game greys it out).
     '' from an older server, the modes only from a server that counts them."""
     if reply != 'OK' and not (reply or '').startswith('OK '):

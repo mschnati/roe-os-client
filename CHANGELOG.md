@@ -5,6 +5,11 @@ scripts' (`$joinVersion` in join-roe-os.cmd, `JOIN_VERSION` in join-roe-os.py); 
 one (`roe_server set join-min-version`). The server's own changes are in its repository's
 CHANGELOG.md.
 
+## 1.1 (2026-12-18)
+
+- The queue counts name the view for TPP too: "solo TPP 2, squad FPP 1" (was "solo 2, squad FPP 1").
+  No version change. The same in with-steam/join-roe-os.cmd and join-roe-os.py.
+
 ## 1.1 (2026-12-15)
 
 - **Open Server Website** is now just **Server Website**, in all seven languages (da
