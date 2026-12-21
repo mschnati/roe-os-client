@@ -315,7 +315,9 @@ function Get-FirewallProblems {
 }
 # Game processes from these programs that run now.
 function Get-RunningGame([string[]]$Programs) {
-    return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($Programs -contains $_.Path) })
+    if (-not $Programs) { return @() }
+    $names = @($Programs | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Sort-Object -Unique)  # by name first, see Test-GameRunning
+    return @(Get-Process -Name $names -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ($Programs -contains $_.Path) })
 }
 function Assert-GameClosed([string[]]$Programs) {
     $running = @(Get-RunningGame $Programs)
@@ -723,9 +725,10 @@ function Write-VoiceReadme([string]$Client) {
         "(replace the file there). Or in Steam: Ring of Elysium > Properties > Installed Files > Verify integrity of game files.`r`n"
     try { Set-Content -LiteralPath (Join-Path (Join-Path $Client $voiceBackupName) 'README.txt') -Value $text -Encoding ASCII -NoNewline } catch { }
 }
+# By its name first: asking every process for its path takes seconds beside a protected program (an anti-cheat).
 function Test-GameRunning([string]$Client) {
     $exe = Join-Path $Client 'Europa_Client.exe'
-    return [bool]@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count
+    return [bool]@(Get-Process -Name 'Europa_Client' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }).Count
 }
 # Copies Source over Target through a temporary file: '' when Target then has the hash, else why not.
 function Copy-Checked([string]$Source, [string]$Target, [string]$Hash) {
