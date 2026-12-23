@@ -134,7 +134,7 @@ exit /b 1
 # administrator with -FirewallStep and a file that names the rules to create and remove.
 param([string]$FirewallStep = '')
 $ErrorActionPreference = 'Stop'
-# Tested Europa_Client.exe builds of 2022-0.2.989.0 x64: the root folder (DX11) and XVersion (DX12).
+# Tested Europa_Client.exe builds of 2022-0.2.989.0 x64: the root folder (DX9) and XVersion (DX12).
 $expectedSha = @('2dca9b1e122e21363e14eeeb2372598c773205a907ed8d2b2d54a7229ad6ba18', 'e076dddcab4b48d52b920a84bbee125c8b452900ae90cea2f190f2e3654ff81d')
 # This script's version; the server can ask for a newer one (VERSION). The same number as join-roe-os.py's
 # and roe_server's (src/lobby/accounts.hpp kJoinScriptVersion).
@@ -2011,7 +2011,7 @@ function Get-GameFolderChoice([string]$Base, [bool]$Dx12) {
     if ($Dx12) {
         $result.Problem = "No DirectX 12 version found in ${Base} (no XVersion\Europa_Client.exe): uncheck DirectX 12."
     } elseif (Test-Client (Join-Path $Base 'XVersion')) {
-        $result.Problem = "No DirectX 11 version found in ${Base} (no Europa_Client.exe): tick DirectX 12 to play its XVersion folder."
+        $result.Problem = "No DirectX 9 version found in ${Base} (no Europa_Client.exe): tick DirectX 12 to play its XVersion folder."
     } else {
         $result.Problem = "No Europa_Client.exe in ${Base}: choose the Ring of Elysium folder (usually C:\Program Files (x86)\Steam\steamapps\common\Ring of Elysium)."
     }
@@ -2221,7 +2221,7 @@ function Get-GuiLanguages {
   "VoiceReady": "The game uses {0} while running. The original file is restored afterwards.",
   "VoiceProblem": "{0} Choose the folder containing the voice file.",
   "LocateGame": "Choose your Ring of Elysium folder in Steam. Select DirectX 12 to use the XVersion folder.",
-  "Dx11": "DirectX 11 version.",
+  "Dx9": "DirectX 9 version.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "Firewall rules will be offered the first time you play.",
   "FirewallOn": "Firewall rules are on.",
@@ -2298,7 +2298,7 @@ function Get-GuiLanguages {
   "VoiceReady": "Spillet bruger {0}, mens det k\u00f8rer. Den originale fil gendannes bagefter.",
   "VoiceProblem": "{0} V\u00e6lg mappen med stemmechatfilen.",
   "LocateGame": "V\u00e6lg din Ring of Elysium-mappe i Steam. V\u00e6lg DirectX 12 for at bruge XVersion-mappen.",
-  "Dx11": "DirectX 11-versionen.",
+  "Dx9": "DirectX 9-versionen.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "Du bliver spurgt om firewallregler f\u00f8rste gang, du spiller.",
   "FirewallOn": "Firewallregler er sl\u00e5et til.",
@@ -2375,7 +2375,7 @@ function Get-GuiLanguages {
   "VoiceReady": "Das Spiel nutzt {0}, solange es l\u00e4uft. Danach wird die Originaldatei wiederhergestellt.",
   "VoiceProblem": "{0} W\u00e4hle den Ordner mit der Sprachdatei.",
   "LocateGame": "W\u00e4hle den Ring-of-Elysium-Ordner in Steam. Aktiviere DirectX 12 f\u00fcr den XVersion-Ordner.",
-  "Dx11": "DirectX-11-Version.",
+  "Dx9": "DirectX-9-Version.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "Beim ersten Spielstart wirst du nach Firewallregeln gefragt.",
   "FirewallOn": "Firewallregeln sind aktiviert.",
@@ -2452,7 +2452,7 @@ function Get-GuiLanguages {
   "VoiceReady": "Le jeu utilise {0} pendant la partie. Le fichier d\u2019origine est ensuite restaur\u00e9.",
   "VoiceProblem": "{0} Choisissez le dossier du fichier vocal.",
   "LocateGame": "Choisissez le dossier Ring of Elysium de Steam. Cochez DirectX 12 pour utiliser le dossier XVersion.",
-  "Dx11": "Version DirectX 11.",
+  "Dx9": "Version DirectX 9.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "Les r\u00e8gles du pare-feu seront propos\u00e9es au premier lancement.",
   "FirewallOn": "Les r\u00e8gles du pare-feu sont activ\u00e9es.",
@@ -2529,7 +2529,7 @@ function Get-GuiLanguages {
   "VoiceReady": "El juego usa {0} mientras se ejecuta. Despu\u00e9s se restaura el archivo original.",
   "VoiceProblem": "{0} Elige la carpeta del archivo de voz.",
   "LocateGame": "Elige la carpeta de Ring of Elysium en Steam. Marca DirectX 12 para usar la carpeta XVersion.",
-  "Dx11": "Versi\u00f3n de DirectX 11.",
+  "Dx9": "Versi\u00f3n de DirectX 9.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "Se te preguntar\u00e1 por las reglas del cortafuegos al jugar por primera vez.",
   "FirewallOn": "Las reglas del cortafuegos est\u00e1n activadas.",
@@ -2606,7 +2606,7 @@ function Get-GuiLanguages {
   "VoiceReady": "\u041f\u043e\u043a\u0430 \u0438\u0433\u0440\u0430 \u0437\u0430\u043f\u0443\u0449\u0435\u043d\u0430, \u043e\u043d\u0430 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 {0}. \u041f\u043e\u0441\u043b\u0435 \u0432\u044b\u0445\u043e\u0434\u0430 \u0438\u0441\u0445\u043e\u0434\u043d\u044b\u0439 \u0444\u0430\u0439\u043b \u0432\u043e\u0441\u0441\u0442\u0430\u043d\u0430\u0432\u043b\u0438\u0432\u0430\u0435\u0442\u0441\u044f.",
   "VoiceProblem": "{0} \u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 \u0441 \u0444\u0430\u0439\u043b\u043e\u043c \u0433\u043e\u043b\u043e\u0441\u043e\u0432\u043e\u0433\u043e \u0447\u0430\u0442\u0430.",
   "LocateGame": "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u043f\u0430\u043f\u043a\u0443 Ring of Elysium \u0432 Steam. \u041e\u0442\u043c\u0435\u0442\u044c\u0442\u0435 DirectX 12, \u0447\u0442\u043e\u0431\u044b \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u044c \u043f\u0430\u043f\u043a\u0443 XVersion.",
-  "Dx11": "\u0412\u0435\u0440\u0441\u0438\u044f DirectX 11.",
+  "Dx9": "\u0412\u0435\u0440\u0441\u0438\u044f DirectX 9.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "\u041f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u0431\u0443\u0434\u0443\u0442 \u043f\u0440\u0435\u0434\u043b\u043e\u0436\u0435\u043d\u044b \u043f\u0440\u0438 \u043f\u0435\u0440\u0432\u043e\u043c \u0437\u0430\u043f\u0443\u0441\u043a\u0435 \u0438\u0433\u0440\u044b.",
   "FirewallOn": "\u041f\u0440\u0430\u0432\u0438\u043b\u0430 \u0431\u0440\u0430\u043d\u0434\u043c\u0430\u0443\u044d\u0440\u0430 \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u044b.",
@@ -2683,7 +2683,7 @@ function Get-GuiLanguages {
   "VoiceReady": "O jogo usa {0} enquanto estiver aberto. Depois, o arquivo original \u00e9 restaurado.",
   "VoiceProblem": "{0} Escolha a pasta com o arquivo de voz.",
   "LocateGame": "Escolha a pasta do Ring of Elysium na Steam. Marque DirectX 12 para usar a pasta XVersion.",
-  "Dx11": "Vers\u00e3o DirectX 11.",
+  "Dx9": "Vers\u00e3o DirectX 9.",
   "Dx12": "DirectX 12 \u00b7 {0}",
   "FirewallPending": "As regras do firewall ser\u00e3o oferecidas na primeira vez que voc\u00ea jogar.",
   "FirewallOn": "As regras do firewall est\u00e3o ativadas.",
@@ -3858,7 +3858,7 @@ function Update-GameFolder {
         Set-Text $gui.C.GameNote $choice.Problem 'warn'
     } else {
         if ($gui.Dx12) { Set-GuiNote $gui.C.GameNote Dx12 muted @($choice.Folder) }
-        else { Set-GuiNote $gui.C.GameNote Dx11 muted }
+        else { Set-GuiNote $gui.C.GameNote Dx9 muted }
     }
 }
 # Checks the game build of the chosen folder in the background and saves it (roe-join.json

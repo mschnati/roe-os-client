@@ -5,6 +5,11 @@ scripts' (`$joinVersion` in join-roe-os.cmd, `JOIN_VERSION` in join-roe-os.py); 
 one (`roe_server set join-min-version`). The server's own changes are in its repository's
 CHANGELOG.md.
 
+## 1.1 (2026-12-23)
+
+- The game's root folder is called the **DirectX 9** version, which it is (was "DirectX 11"), in all
+  seven languages. No version change. The same in with-steam/join-roe-os.cmd.
+
 ## 1.1 (2026-12-18)
 
 - The queue counts name the view for TPP too: "solo TPP 2, squad FPP 1" (was "solo 2, squad FPP 1").

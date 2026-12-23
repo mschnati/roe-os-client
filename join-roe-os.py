@@ -98,7 +98,7 @@ from pathlib import Path
 # and roe_server's (src/lobby/accounts.hpp kJoinScriptVersion).
 JOIN_VERSION = '1.1'
 JOIN_URL = 'https://github.com/mschnati/roe-os-client'
-EXPECTED_SHA = {'2dca9b1e122e21363e14eeeb2372598c773205a907ed8d2b2d54a7229ad6ba18',   # root folder (DX11)
+EXPECTED_SHA = {'2dca9b1e122e21363e14eeeb2372598c773205a907ed8d2b2d54a7229ad6ba18',   # root folder (DX9)
                 'e076dddcab4b48d52b920a84bbee125c8b452900ae90cea2f190f2e3654ff81d'}   # XVersion (DX12)
 STEAM_APP_ID = '755790'
 GAME_DIR = 'Ring of Elysium'
