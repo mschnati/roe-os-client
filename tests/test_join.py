@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -239,6 +240,10 @@ class Voice(VoiceFolders):
         exe = self.game / 'Europa_Client.exe'
         game = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)', str(exe)])
         try:
+            # /proc shows an empty command line for a moment after the start.
+            deadline = time.monotonic() + 10
+            while str(exe).encode() not in Path('/proc', str(game.pid), 'cmdline').read_bytes() and time.monotonic() < deadline:
+                time.sleep(0.01)
             self.assertTrue(join.game_running(str(self.game)))
             self.assertFalse(join.game_running(str(self.xversion)))
             self.assertFalse(self.install(self.game, join.game_running))
